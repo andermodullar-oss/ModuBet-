@@ -280,19 +280,23 @@ export const ScannerModule: React.FC<ScannerModuleProps> = ({
                         <span className="font-extrabold text-slate-100 text-sm truncate">{match.homeTeam.name}</span>
                       </div>
                       <div className="flex items-center space-x-2 text-[11px] text-slate-400">
-                        <span>Posición #{match.homeTeam.position}</span>
+                        <span>{match.homeTeam.positionLabel || (match.homeTeam.position ? `Posición #${match.homeTeam.position}` : 'Posición no disponible')}</span>
                         <span>•</span>
                         <div className="flex space-x-0.5">
-                          {match.homeTeam.recentForm.slice(-3).map((res, idx) => (
-                            <span
-                              key={idx}
-                              className={`w-4 h-4 rounded text-[9px] font-bold flex items-center justify-center ${
-                                res === 'W' ? 'bg-emerald-500/20 text-emerald-400' : res === 'D' ? 'bg-amber-500/20 text-amber-400' : 'bg-red-500/20 text-red-400'
-                              }`}
-                            >
-                              {res}
-                            </span>
-                          ))}
+                          {match.homeTeam.recentForm && match.homeTeam.recentForm.length > 0 ? (
+                            match.homeTeam.recentForm.slice(-3).map((res, idx) => (
+                              <span
+                                key={idx}
+                                className={`w-4 h-4 rounded text-[9px] font-bold flex items-center justify-center ${
+                                  res === 'W' ? 'bg-emerald-500/20 text-emerald-400' : res === 'D' ? 'bg-amber-500/20 text-amber-400' : 'bg-red-500/20 text-red-400'
+                                }`}
+                              >
+                                {res}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-[10px] text-slate-500 italic">Sin datos</span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -310,19 +314,23 @@ export const ScannerModule: React.FC<ScannerModuleProps> = ({
                       </div>
                       <div className="flex items-center justify-end space-x-2 text-[11px] text-slate-400">
                         <div className="flex space-x-0.5">
-                          {match.awayTeam.recentForm.slice(-3).map((res, idx) => (
-                            <span
-                              key={idx}
-                              className={`w-4 h-4 rounded text-[9px] font-bold flex items-center justify-center ${
-                                res === 'W' ? 'bg-emerald-500/20 text-emerald-400' : res === 'D' ? 'bg-amber-500/20 text-amber-400' : 'bg-red-500/20 text-red-400'
-                              }`}
-                            >
-                              {res}
-                            </span>
-                          ))}
+                          {match.awayTeam.recentForm && match.awayTeam.recentForm.length > 0 ? (
+                            match.awayTeam.recentForm.slice(-3).map((res, idx) => (
+                              <span
+                                key={idx}
+                                className={`w-4 h-4 rounded text-[9px] font-bold flex items-center justify-center ${
+                                  res === 'W' ? 'bg-emerald-500/20 text-emerald-400' : res === 'D' ? 'bg-amber-500/20 text-amber-400' : 'bg-red-500/20 text-red-400'
+                                }`}
+                              >
+                                {res}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-[10px] text-slate-500 italic">Sin datos</span>
+                          )}
                         </div>
                         <span>•</span>
-                        <span>Posición #{match.awayTeam.position}</span>
+                        <span>{match.awayTeam.positionLabel || (match.awayTeam.position ? `Posición #${match.awayTeam.position}` : 'Posición no disponible')}</span>
                       </div>
                     </div>
                   </div>

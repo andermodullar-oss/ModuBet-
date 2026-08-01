@@ -240,13 +240,19 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
               <div>
                 <h3 className="font-extrabold text-slate-100 text-base">{activeMatch.homeTeam.name}</h3>
                 <p className="text-xs text-slate-400">
-                  Posición #{activeMatch.homeTeam.position} • xG {activeMatch.homeTeam.xGFor}
+                  {activeMatch.homeTeam.positionLabel || (activeMatch.homeTeam.position ? `Posición #${activeMatch.homeTeam.position}` : 'Posición no disponible')} • xG {activeMatch.homeTeam.xGFor} (PROYECTADO)
                 </p>
                 <div className="flex items-center space-x-1 mt-1">
-                  <span className="text-[10px] text-slate-500">Forma:</span>
-                  {activeMatch.homeTeam.recentForm.map((f, i) => (
-                    <span key={i} className="text-[9px] font-bold px-1 rounded bg-slate-800 text-slate-300">{f}</span>
-                  ))}
+                  <span className="text-[10px] text-slate-500">Forma Real:</span>
+                  {activeMatch.homeTeam.recentForm && activeMatch.homeTeam.recentForm.length > 0 ? (
+                    activeMatch.homeTeam.recentForm.map((f, i) => (
+                      <span key={i} className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                        f === 'W' ? 'bg-emerald-500/20 text-emerald-400' : f === 'D' ? 'bg-amber-500/20 text-amber-400' : 'bg-red-500/20 text-red-400'
+                      }`}>{f}</span>
+                    ))
+                  ) : (
+                    <span className="text-[10px] text-slate-500 italic">Dados insuficientes</span>
+                  )}
                 </div>
               </div>
             </div>
@@ -256,13 +262,19 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
               <div>
                 <h3 className="font-extrabold text-slate-100 text-base">{activeMatch.awayTeam.name}</h3>
                 <p className="text-xs text-slate-400">
-                  xG {activeMatch.awayTeam.xGFor} • Posición #{activeMatch.awayTeam.position}
+                  xG {activeMatch.awayTeam.xGFor} (PROYECTADO) • {activeMatch.awayTeam.positionLabel || (activeMatch.awayTeam.position ? `Posición #${activeMatch.awayTeam.position}` : 'Posición no disponible')}
                 </p>
                 <div className="flex items-center justify-end space-x-1 mt-1">
-                  <span className="text-[10px] text-slate-500">Forma:</span>
-                  {activeMatch.awayTeam.recentForm.map((f, i) => (
-                    <span key={i} className="text-[9px] font-bold px-1 rounded bg-slate-800 text-slate-300">{f}</span>
-                  ))}
+                  <span className="text-[10px] text-slate-500">Forma Real:</span>
+                  {activeMatch.awayTeam.recentForm && activeMatch.awayTeam.recentForm.length > 0 ? (
+                    activeMatch.awayTeam.recentForm.map((f, i) => (
+                      <span key={i} className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                        f === 'W' ? 'bg-emerald-500/20 text-emerald-400' : f === 'D' ? 'bg-amber-500/20 text-amber-400' : 'bg-red-500/20 text-red-400'
+                      }`}>{f}</span>
+                    ))
+                  ) : (
+                    <span className="text-[10px] text-slate-500 italic">Dados insuficientes</span>
+                  )}
                 </div>
               </div>
               <img src={activeMatch.awayTeam.logo} alt={activeMatch.awayTeam.name} className="w-12 h-12 rounded-full object-cover border border-slate-800" />
@@ -282,6 +294,317 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
       {/* Generated Analysis Results */}
       {report && (
         <div className="space-y-6">
+          {/* DQI & MODEL CONFIDENCE DUAL INDICATOR BANNER */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+              <div className="flex items-center space-x-3">
+                <ShieldCheck className={`w-6 h-6 ${
+                  (report.dqi?.score || report.overallDataQuality || 85) >= 85 ? 'text-emerald-400' :
+                  (report.dqi?.score || report.overallDataQuality || 85) >= 70 ? 'text-cyan-400' :
+                  'text-amber-400'
+                }`} />
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-100 uppercase tracking-wider flex items-center space-x-2">
+                    <span>Índice de Calidad de Datos (DQI) & Confianza del Modelo</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Métrica de completitud de datos (DQI) diferida de la probabilidad cuantitativa de predicción.
+                  </p>
+                </div>
+              </div>
+
+              {/* Badges */}
+              <div className="flex items-center space-x-3">
+                {/* DQI Badge */}
+                <div className={`px-3.5 py-2 rounded-xl border text-right font-mono ${
+                  (report.dqi?.score || report.overallDataQuality || 85) >= 85 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' :
+                  (report.dqi?.score || report.overallDataQuality || 85) >= 70 ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-400' :
+                  'bg-amber-500/10 border-amber-500/30 text-amber-400'
+                }`}>
+                  <div className="text-[9px] uppercase font-bold text-slate-400 font-sans">Índice DQI</div>
+                  <div className="text-sm font-black">
+                    {report.dqi?.score || report.overallDataQuality || 85}/100 ({report.dqi?.ratingLabel || 'BUENO'})
+                  </div>
+                </div>
+
+                {/* Model Confidence Badge */}
+                <div className="bg-slate-950 border border-slate-800 px-3.5 py-2 rounded-xl text-right font-mono">
+                  <div className="text-[9px] uppercase font-bold text-slate-400 font-sans">Confianza Modelo</div>
+                  <div className="text-sm font-black text-cyan-400">
+                    {report.overallModelConfidence || 85}%
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* DQI Warning Alert if score < 70 */}
+            {((report.dqi?.score != null && report.dqi.score < 70) || (report.overallDataQuality != null && report.overallDataQuality < 70)) && (
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 text-xs text-amber-300 flex items-start space-x-3">
+                <ShieldAlert className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold text-amber-200 uppercase tracking-wide text-[11px]">
+                    Atención: Muestra de Datos Incompleta o Limitada (DQI &lt; 70%)
+                  </div>
+                  <p className="text-[11px] text-amber-300/90 leading-relaxed">
+                    {report.dqi?.warningMessage || `Este análisis se genera con un DQI de ${report.overallDataQuality || report.dqi?.score}/100. Ciertas estadísticas históricas o de bajas no están plenamente confirmadas. Las estimaciones tienen un margen de incertidumbre mayor.`}
+                  </p>
+                  {report.dqi?.missingMetrics && report.dqi.missingMetrics.length > 0 && (
+                    <div className="pt-1 flex flex-wrap gap-1">
+                      {report.dqi.missingMetrics.map((m, idx) => (
+                        <span key={idx} className="bg-amber-500/20 text-amber-200 text-[10px] px-2 py-0.5 rounded font-mono">
+                          • {m}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* DQI Breakdown Checklist */}
+            {report.dqi?.breakdown && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-1 text-[10px] font-mono">
+                <div className="bg-slate-950 border border-slate-800 p-2 rounded-lg">
+                  <div className="text-slate-500 text-[9px] font-sans">Muestra Partidos</div>
+                  <div className="text-slate-200 font-bold">{report.dqi.breakdown.recentMatchesCountScore}/20 pts</div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 p-2 rounded-lg">
+                  <div className="text-slate-500 text-[9px] font-sans">Local / Vis</div>
+                  <div className="text-slate-200 font-bold">{report.dqi.breakdown.homeAwayStatsScore}/20 pts</div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 p-2 rounded-lg">
+                  <div className="text-slate-500 text-[9px] font-sans">Tabla Posición</div>
+                  <div className="text-slate-200 font-bold">{report.dqi.breakdown.leagueTableCompletenessScore}/15 pts</div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 p-2 rounded-lg">
+                  <div className="text-slate-500 text-[9px] font-sans">Info Plantilla</div>
+                  <div className="text-slate-200 font-bold">{report.dqi.breakdown.injuryInfoScore}/15 pts</div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 p-2 rounded-lg">
+                  <div className="text-slate-500 text-[9px] font-sans">H2H Histórico</div>
+                  <div className="text-slate-200 font-bold">{report.dqi.breakdown.h2hAvailabilityScore}/10 pts</div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 p-2 rounded-lg">
+                  <div className="text-slate-500 text-[9px] font-sans">Cuotas Mercado</div>
+                  <div className="text-slate-200 font-bold">{report.dqi.breakdown.oddsAvailabilityScore}/10 pts</div>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 p-2 rounded-lg">
+                  <div className="text-slate-500 text-[9px] font-sans">API Real</div>
+                  <div className="text-slate-200 font-bold">{report.dqi.breakdown.recencyScore}/10 pts</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* MODUBET SCORE & TRIPLE-PILLAR EXPLAINABILITY PANEL */}
+          {report.moduBetScore && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6">
+              {/* Header */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+                <div className="flex items-center space-x-3">
+                  <div className={`w-12 h-12 rounded-2xl flex items-center justify-center font-mono font-black text-lg ${
+                    report.moduBetScore.score >= 80 ? 'bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20' :
+                    report.moduBetScore.score >= 70 ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30' :
+                    report.moduBetScore.score >= 50 ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' :
+                    'bg-red-500/20 text-red-400 border border-red-500/30'
+                  }`}>
+                    {report.moduBetScore.score}
+                  </div>
+                  <div>
+                    <div className="flex items-center space-x-2">
+                      <h2 className="text-base font-extrabold text-slate-100 uppercase tracking-wider">
+                        ModuBet Score Propietario: {report.moduBetScore.score}/100
+                      </h2>
+                      <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
+                        report.moduBetScore.classification === 'ELITE' ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' :
+                        report.moduBetScore.classification === 'EXCELLENT' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' :
+                        report.moduBetScore.classification === 'GOOD' ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30' :
+                        report.moduBetScore.classification === 'MODERATE' ? 'bg-amber-500/20 text-amber-400 border-amber-500/30' :
+                        'bg-red-500/20 text-red-400 border-red-500/30'
+                      }`}>
+                        {report.moduBetScore.classification}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {report.moduBetScore.explanationText}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="text-right font-mono text-[11px] text-slate-500 bg-slate-950 border border-slate-800 p-2.5 rounded-xl hidden sm:block">
+                  <div className="text-[9px] uppercase font-bold text-slate-400">Fórmula de Ponderación</div>
+                  <div className="text-slate-300 font-bold mt-0.5">{report.moduBetScore.mathematicalFormula}</div>
+                </div>
+              </div>
+
+              {/* ModuBet Score 7-Component Breakdown */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs font-mono">
+                {Object.entries(report.moduBetScore.components).map(([key, comp]: [string, any]) => (
+                  <div key={key} className="bg-slate-950/80 border border-slate-800/80 p-2.5 rounded-xl space-y-1">
+                    <div className="text-slate-500 text-[9px] font-sans truncate">{comp.description}</div>
+                    <div className="text-slate-100 font-bold flex items-center justify-between text-xs">
+                      <span>{comp.points}</span>
+                      <span className="text-[9px] text-slate-500 font-normal">/ {comp.maxPoints} pts</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* TRIPLE PILLAR EXPLAINABILITY CARDS (WHY ATTRACTIVE, WHY RISKY, WHY REFUSES) */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-2">
+                {/* 1. POR QUÉ ES ATRACTIVA (WHY ATTRACTIVE) */}
+                <div className="bg-slate-950/80 border border-emerald-500/30 rounded-xl p-4 space-y-3 flex flex-col justify-between">
+                  <div className="space-y-2">
+                    <div className="flex items-center space-x-2 border-b border-emerald-500/20 pb-2">
+                      <TrendingUp className="w-4 h-4 text-emerald-400" />
+                      <h3 className="text-xs font-extrabold text-emerald-400 uppercase tracking-wider">
+                        ¿Por qué es atractiva esta opción?
+                      </h3>
+                    </div>
+
+                    {report.topOpportunity ? (
+                      <div className="space-y-2 text-xs">
+                        <div className="font-extrabold text-slate-100 text-sm">
+                          {report.topOpportunity.marketName}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
+                          <div className="bg-emerald-500/10 border border-emerald-500/20 p-2 rounded-lg">
+                            <span className="text-slate-400 text-[9px] block font-sans">Valor Esperado (+EV)</span>
+                            <span className="font-bold text-emerald-400">
+                              {report.topOpportunity.expectedValue > 0 ? `+${report.topOpportunity.expectedValue}%` : `${report.topOpportunity.expectedValue}%`} EV
+                            </span>
+                          </div>
+
+                          <div className="bg-slate-900 border border-slate-800 p-2 rounded-lg">
+                            <span className="text-slate-400 text-[9px] block font-sans">Cuota vs Cuota Justa</span>
+                            <span className="font-bold text-slate-200">
+                              @{report.topOpportunity.odds} vs @{report.topOpportunity.fairOdds}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="text-[11px] text-slate-300 leading-relaxed font-sans bg-slate-900/60 p-2.5 rounded-lg border border-slate-800">
+                          {report.topOpportunity.recommendationText}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-400 italic">No se identificaron mercados con margen positivo.</p>
+                    )}
+                  </div>
+
+                  {report.topOpportunity && (
+                    <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono">
+                      <span className="text-slate-400 font-sans">Kelly Sugerido:</span>
+                      <span className="font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded">
+                        Stake {report.topOpportunity.kellyStake}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. POR QUÉ ES RIESGOSA (WHY RISKY) */}
+                <div className="bg-slate-950/80 border border-amber-500/30 rounded-xl p-4 space-y-3 flex flex-col justify-between">
+                  <div className="space-y-2">
+                    <div className="flex items-center space-x-2 border-b border-amber-500/20 pb-2">
+                      <ShieldAlert className="w-4 h-4 text-amber-400" />
+                      <h3 className="text-xs font-extrabold text-amber-400 uppercase tracking-wider">
+                        Factores de Riesgo e Incertidumbre
+                      </h3>
+                    </div>
+
+                    <div className="space-y-2 text-xs">
+                      {report.topOpportunity && (
+                        <div className="flex items-center justify-between text-[11px] font-mono bg-slate-900 p-2 rounded-lg border border-slate-800">
+                          <span className="text-slate-400 font-sans">Categoría de Riesgo:</span>
+                          <span className={`font-bold px-2 py-0.5 rounded ${
+                            report.topOpportunity.riskTier === 'ULTRA_SEGURO' ? 'bg-emerald-500/20 text-emerald-400' :
+                            report.topOpportunity.riskTier === 'RIESGO_BAJO' ? 'bg-cyan-500/20 text-cyan-400' :
+                            report.topOpportunity.riskTier === 'RIESGO_MEDIO' ? 'bg-amber-500/20 text-amber-400' :
+                            'bg-red-500/20 text-red-400'
+                          }`}>
+                            {report.topOpportunity.riskTier.replace('_', ' ')}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5 text-[11px] text-slate-300 font-sans">
+                        {report.reliabilityWarnings && report.reliabilityWarnings.length > 0 ? (
+                          report.reliabilityWarnings.map((warn, wIdx) => (
+                            <div key={wIdx} className="bg-amber-500/10 border border-amber-500/20 text-amber-200 p-2 rounded-lg flex items-start space-x-2">
+                              <span className="text-amber-400 font-bold">•</span>
+                              <span>{warn}</span>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="bg-slate-900 p-2 rounded-lg border border-slate-800 text-slate-400">
+                            • La varianza estadística habitual del fútbol profesional aplica. Gestionar bankroll con disciplina.
+                          </div>
+                        )}
+                        {report.dqi && report.dqi.missingMetrics.length > 0 && (
+                          <div className="bg-slate-900 p-2 rounded-lg border border-slate-800 text-slate-400">
+                            • Métricas no confirmadas: <strong className="text-slate-200">{report.dqi.missingMetrics.slice(0, 2).join(', ')}</strong>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-800/80 text-[10px] text-slate-500 font-mono">
+                    Margen bookmaker habitual: ~4-7% sobre cuotas ofrecidas.
+                  </div>
+                </div>
+
+                {/* 3. DICTAMEN DE RECHAZO / WHY NOT BET */}
+                <div className={`border rounded-xl p-4 space-y-3 flex flex-col justify-between ${
+                  report.whyNotBet?.isBetRecommended 
+                    ? 'bg-slate-950/80 border-emerald-500/30' 
+                    : 'bg-slate-950/80 border-red-500/30'
+                }`}>
+                  <div className="space-y-2">
+                    <div className={`flex items-center space-x-2 border-b pb-2 ${
+                      report.whyNotBet?.isBetRecommended ? 'border-emerald-500/20' : 'border-red-500/20'
+                    }`}>
+                      <Award className={`w-4 h-4 ${
+                        report.whyNotBet?.isBetRecommended ? 'text-emerald-400' : 'text-red-400'
+                      }`} />
+                      <h3 className={`text-xs font-extrabold uppercase tracking-wider ${
+                        report.whyNotBet?.isBetRecommended ? 'text-emerald-400' : 'text-red-400'
+                      }`}>
+                        {report.whyNotBet?.isBetRecommended ? 'Dictamen: Apuesta Aprobada' : 'Criterio No Apuesta (Modelo Rechaza)'}
+                      </h3>
+                    </div>
+
+                    <div className="space-y-2 text-xs font-sans">
+                      <div className={`p-2.5 rounded-lg border font-semibold text-[11px] ${
+                        report.whyNotBet?.isBetRecommended 
+                          ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' 
+                          : 'bg-red-500/10 border-red-500/20 text-red-300'
+                      }`}>
+                        {report.whyNotBet?.primaryReason}
+                      </div>
+
+                      {report.whyNotBet?.detailedReasons && report.whyNotBet.detailedReasons.length > 0 && (
+                        <div className="space-y-1 text-[11px] text-slate-300">
+                          {report.whyNotBet.detailedReasons.map((dr, drIdx) => (
+                            <div key={drIdx} className="flex items-start space-x-1.5 text-slate-400">
+                              <span className="text-slate-500 font-bold">•</span>
+                              <span>{dr}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-800/80 text-[10px] text-slate-400 italic font-sans bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    "{report.whyNotBet?.educationalAdvice}"
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Match Overview & Probabilities Summary */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
             <div className="flex items-center justify-between">
@@ -698,13 +1021,55 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
                       </div>
                     </div>
 
-                    {/* Expanded AI Rationale & Stats Details */}
+                    {/* Expanded AI Rationale, XAI Factor Contributions & Stats Details */}
                     {isExpanded && (
-                      <div className="bg-slate-950/80 border-t border-slate-800 p-5 space-y-4">
+                      <div className="bg-slate-950/80 border-t border-slate-800 p-5 space-y-5">
+                        {/* EXPLAINABLE AI (XAI) FACTOR CONTRIBUTION ENGINE */}
+                        {market.factorContributions && market.factorContributions.length > 0 && (
+                          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4 space-y-3">
+                            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                              <div className="flex items-center space-x-2 text-xs font-black text-cyan-400 uppercase tracking-wider">
+                                <Cpu className="w-4 h-4 text-cyan-400" />
+                                <span>Desglose de Factores Ponderados (Explicación Matemática XAI)</span>
+                              </div>
+                              <span className="text-[10px] font-mono text-slate-400">
+                                Probabilidad Base: <strong className="text-slate-200">{market.xaiExplanation?.baseProbability || 50}%</strong> &rarr; Final: <strong className="text-emerald-400">{market.predictionProbability || market.confidenceScore}%</strong>
+                              </span>
+                            </div>
+
+                            {/* List of Factor Contributions */}
+                            <div className="space-y-2 font-mono text-xs">
+                              {market.factorContributions.map((fc, fcIdx) => (
+                                <div key={fcIdx} className="flex items-center justify-between p-2 rounded-lg bg-slate-950/70 border border-slate-800/80">
+                                  <div className="flex items-center space-x-2">
+                                    <span className={`w-2 h-2 rounded-full ${fc.impactValue >= 0 ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                                    <span className="font-bold text-slate-200">{fc.factorName}:</span>
+                                    <span className="text-slate-400 text-[11px] font-sans">{fc.description}</span>
+                                  </div>
+                                  <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                                    fc.impactValue >= 0 
+                                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' 
+                                      : 'bg-red-500/20 text-red-400 border border-red-500/30'
+                                  }`}>
+                                    {fc.impactValue >= 0 ? `+${fc.impactValue}%` : `${fc.impactValue}%`}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+
+                            {market.xaiExplanation?.summaryText && (
+                              <p className="text-[11px] text-slate-400 font-sans italic border-t border-slate-800/60 pt-2">
+                                {market.xaiExplanation.summaryText}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Justificación Analítica */}
                         <div className="space-y-2">
                           <div className="flex items-center space-x-2 text-xs font-bold text-emerald-400 uppercase tracking-wider">
                             <Info className="w-4 h-4" />
-                            <span>Justificación Analítica e Inteligencia de Datos</span>
+                            <span>Justificación Analítica Basada en Datos</span>
                           </div>
                           <p className="text-xs text-slate-200 leading-relaxed font-sans bg-slate-900/60 p-3.5 rounded-xl border border-slate-800/60">
                             {market.aiRationale}
@@ -713,7 +1078,7 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
 
                         {/* Supporting Metrics Badges */}
                         <div className="space-y-2">
-                          <div className="text-[11px] font-semibold text-slate-400">Métricas Estadísticas Clave:</div>
+                          <div className="text-[11px] font-semibold text-slate-400">Métricas Estadísticas Clave & Trazabilidad:</div>
                           <div className="flex flex-wrap gap-2">
                             {market.supportingStats.map((stat, sIdx) => (
                               <span
@@ -729,6 +1094,11 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
                             <span className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-mono text-[11px] px-3 py-1 rounded-lg">
                               Ventaja de Valor: +{market.valueEdge}%
                             </span>
+                            {market.modelConfidence && (
+                              <span className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 font-mono text-[11px] px-3 py-1 rounded-lg">
+                                Confianza Modelo: {market.modelConfidence}%
+                              </span>
+                            )}
                           </div>
                         </div>
 

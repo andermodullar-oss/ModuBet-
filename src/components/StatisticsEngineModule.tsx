@@ -62,7 +62,7 @@ export const StatisticsEngineModule: React.FC<StatisticsEngineModuleProps> = ({ 
             <div>
               <h2 className="text-xl font-extrabold text-slate-100">{homeTeam.name}</h2>
               <div className="text-xs text-slate-400 flex items-center space-x-2">
-                <span>Posición #{homeTeam.position}</span>
+                <span>{homeTeam.positionLabel || (homeTeam.position ? `Posición #${homeTeam.position}` : 'Posición no disponible')}</span>
                 <span>•</span>
                 <span>{homeTeam.wins}V - {homeTeam.draws}E - {homeTeam.losses}D</span>
               </div>
@@ -83,7 +83,7 @@ export const StatisticsEngineModule: React.FC<StatisticsEngineModuleProps> = ({ 
               <div className="text-xs text-slate-400 flex items-center justify-end space-x-2">
                 <span>{awayTeam.wins}V - {awayTeam.draws}E - {awayTeam.losses}D</span>
                 <span>•</span>
-                <span>Posición #{awayTeam.position}</span>
+                <span>{awayTeam.positionLabel || (awayTeam.position ? `Posición #${awayTeam.position}` : 'Posición no disponible')}</span>
               </div>
             </div>
             <img src={awayTeam.logo} alt={awayTeam.name} className="w-14 h-14 rounded-full bg-slate-800 object-cover" />

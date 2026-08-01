@@ -160,7 +160,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <div>
                   <h3 className="font-bold text-slate-100 text-base">{topValueMatch.homeTeam.name}</h3>
                   <div className="flex items-center space-x-2 text-xs text-slate-400">
-                    <span>Pos #{topValueMatch.homeTeam.position}</span>
+                    <span>{topValueMatch.homeTeam.positionLabel || (topValueMatch.homeTeam.position ? `Pos #${topValueMatch.homeTeam.position}` : 'Pos. no disponible')}</span>
                     <span>•</span>
                     <span className="text-emerald-400 font-mono">xG {topValueMatch.homeTeam.xGFor}</span>
                   </div>
@@ -177,7 +177,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                   <div className="flex items-center justify-end space-x-2 text-xs text-slate-400">
                     <span className="text-emerald-400 font-mono">xG {topValueMatch.awayTeam.xGFor}</span>
                     <span>•</span>
-                    <span>Pos #{topValueMatch.awayTeam.position}</span>
+                    <span>{topValueMatch.awayTeam.positionLabel || (topValueMatch.awayTeam.position ? `Pos #${topValueMatch.awayTeam.position}` : 'Pos. no disponible')}</span>
                   </div>
                 </div>
                 <img src={topValueMatch.awayTeam.logo} alt={topValueMatch.awayTeam.name} className="w-10 h-10 rounded-full object-cover bg-slate-800" />

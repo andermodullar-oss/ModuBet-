@@ -4,7 +4,8 @@ import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import { MatchFixture, League, AIAnalysisReport, SystemSettings, HistoryItem, AccuracyStats, MarketConfidence } from './src/types/index.js';
 import { footballDataService } from './src/services/FootballDataService.js';
-import { MarketEvaluationEngine, StatisticalConfidenceEngine, DataIntegrityAuditor } from './src/services/AnalysisEngine.js';
+import { MultiSourceEngine } from './src/services/MultiSourceEngine.js';
+import { MarketEvaluationEngine, StatisticalConfidenceEngine, DataIntegrityAuditor, DataQualityEngine, ModuBetScoreEngine, WhyNotBetEngine } from './src/services/AnalysisEngine.js';
 
 const app = express();
 const PORT = 3000;
@@ -132,38 +133,49 @@ app.post('/api/diagnostics/probe', async (req, res) => {
 // AI Multi-Market Analysis Engine Endpoint
 app.post('/api/analyze', async (req, res) => {
   try {
+    console.log('[STEP 1] Received POST /api/analyze request');
     const { matchId, conservativeThreshold = 80 } = req.body;
-    const match = await footballDataService.getMatchById(matchId);
+    console.log(`[STEP 2] Querying match with ID: ${matchId}`);
+    const rawMatch = await footballDataService.getMatchById(matchId);
 
-    if (!match) {
+    if (!rawMatch) {
+      console.log('[STEP 2.1] Match not found in FootballDataService cache');
       return res.status(404).json({ error: 'Match not found for AI analysis' });
     }
 
-    const dataSourceLog = match.dataOrigin === 'REAL_API' ? 'API REAL' : 'SIMULATED FALLBACK';
-    console.log(`[ModuBet IA] DATA SOURCE -> ${dataSourceLog} (Match: ${match.homeTeam.name} vs ${match.awayTeam.name}, ID: ${match.id})`);
+    console.log(`[STEP 2.2] Enriching match via MultiSourceEngine...`);
+    const match = await MultiSourceEngine.enrichMatch(rawMatch);
 
+    const dataSourceLog = match.dataOrigin === 'REAL_API' ? 'API REAL' : 'SIMULATED FALLBACK';
+    console.log(`[STEP 3] Match retrieved and enriched: ${match.homeTeam.name} vs ${match.awayTeam.name} (${dataSourceLog})`);
+
+    console.log('[STEP 4] Evaluating market rankings via generateMarketRankings...');
     const marketRankings = generateMarketRankings(match);
+    console.log(`[STEP 5] Market rankings generated successfully. Count: ${marketRankings.length}`);
     const topOpportunity = marketRankings.length > 0 ? marketRankings[0] : null;
 
     // Check if process.env.GEMINI_API_KEY exists
     const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
+      console.log('[STEP 6] No GEMINI_API_KEY present. Generating quantitative report via MarketEvaluationEngine...');
       const report = MarketEvaluationEngine.generateReport(match, conservativeThreshold);
+      console.log('[STEP 7] Quantitative report generated successfully without Gemini API');
       return res.json(report);
     }
 
-    // Call server-side Gemini API
-    const ai = new GoogleGenAI({
-      apiKey: apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build'
+    console.log('[STEP 6] GEMINI_API_KEY present. Attempting to generate AI analysis via Gemini API...');
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build'
+          }
         }
-      }
-    });
+      });
 
-    const prompt = `Eres el Motor de Análisis Estadístico Multimercado de ModuBet IA.
+      const prompt = `Eres el Motor de Análisis Estadístico Multimercado de ModuBet IA.
 TU MISION: NO PREDECIR UN GANADOR SIMPLE, sino evaluar TODOS los mercados de apuestas disponibles para este partido de fútbol y clasificarlos rigurosamente por Nivel de Confianza (0 a 100%).
 
 Datos del Partido:
@@ -204,36 +216,64 @@ Devuelve EXCLUSIVAMENTE JSON con la siguiente estructura exacta:
   "verdict": "Conclusión final cuantitativa"
 }`;
 
-    const geminiResponse = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
-      contents: prompt,
-      config: { responseMimeType: 'application/json' }
-    });
+      console.log('[STEP 7] Sending prompt to Gemini API...');
+      const geminiResponse = await ai.models.generateContent({
+        model: 'gemini-3.6-flash',
+        contents: prompt,
+        config: { responseMimeType: 'application/json' }
+      });
 
-    const jsonText = geminiResponse.text?.trim() || '{}';
-    const parsedAI = JSON.parse(jsonText);
+      console.log('[STEP 8] Received response from Gemini API');
+      const jsonText = geminiResponse.text?.trim() || '{}';
+      const parsedAI = JSON.parse(jsonText);
 
-    const perfAnalysis = StatisticalConfidenceEngine.calculateMatchPerformance(match);
+      console.log('[STEP 9] Calculating statistical performance & DQI...');
+      const perfAnalysis = StatisticalConfidenceEngine.calculateMatchPerformance(match);
+      const dqi = DataQualityEngine.calculateDQI(match);
+      const moduBetScore = ModuBetScoreEngine.calculateModuBetScore(dqi, topOpportunity, match.oddsMovement, 77.5, match);
+      const whyNotBet = WhyNotBetEngine.evaluate(topOpportunity, dqi, conservativeThreshold);
 
-    const fullReport: AIAnalysisReport = {
-      matchId: match.id,
-      generatedAt: new Date().toISOString(),
-      matchOverview: parsedAI.matchOverview || `Evaluación multimercado para ${match.homeTeam.name} vs ${match.awayTeam.name}.`,
-      tacticalBreakdown: parsedAI.tacticalBreakdown || { homeStyle: '', awayStyle: '', keyTacticalClash: '' },
-      probabilisticModel: parsedAI.probabilisticModel || { homeWinProb: 60, drawProb: 25, awayWinProb: 15, expectedGoalsHome: 2.0, expectedGoalsAway: 1.0, mostLikelyScores: [] },
-      marketRankings: marketRankings,
-      topOpportunity: topOpportunity,
-      keyFactors: parsedAI.keyFactors || [],
-      verdict: parsedAI.verdict || 'Análisis multimercado completado con éxito.',
-      conservativeThreshold: conservativeThreshold,
-      performanceAnalysis: perfAnalysis,
-      dataIntegrityAudit: DataIntegrityAuditor.auditMatch(match, perfAnalysis)
-    };
+      console.log('[STEP 10] Constructing full report with AI response...');
+      const fullReport: AIAnalysisReport = {
+        matchId: match.id,
+        generatedAt: new Date().toISOString(),
+        matchOverview: parsedAI.matchOverview || `Evaluación multimercado para ${match.homeTeam.name} vs ${match.awayTeam.name}.`,
+        tacticalBreakdown: parsedAI.tacticalBreakdown || { homeStyle: '', awayStyle: '', keyTacticalClash: '' },
+        probabilisticModel: parsedAI.probabilisticModel || { homeWinProb: 60, drawProb: 25, awayWinProb: 15, expectedGoalsHome: 2.0, expectedGoalsAway: 1.0, mostLikelyScores: [] },
+        marketRankings: marketRankings,
+        topOpportunity: topOpportunity,
+        keyFactors: parsedAI.keyFactors || [],
+        verdict: parsedAI.verdict || 'Análisis multimercado completado con éxito.',
+        conservativeThreshold: conservativeThreshold,
+        performanceAnalysis: perfAnalysis,
+        dataIntegrityAudit: DataIntegrityAuditor.auditMatch(match, perfAnalysis),
+        dqi,
+        overallModelConfidence: Math.min(98, Math.max(40, Math.round(
+          0.6 * dqi.score + 0.4 * (topOpportunity ? topOpportunity.modelConfidence || 80 : 80)
+        ))),
+        overallDataQuality: dqi.score,
+        moduBetScore,
+        whyNotBet,
+        oddsMovement: match.oddsMovement,
+        enrichment: match.enrichment,
+        multiSourceStatus: match.activeProviders,
+        reliabilityWarnings: dqi.warningMessage ? [dqi.warningMessage] : []
+      };
 
-    res.json(fullReport);
+      console.log('[STEP 11] Returning full report to client');
+      return res.json(fullReport);
+    } catch (geminiErr: any) {
+      console.warn('[STEP 6.1] Gemini API call threw an error:', geminiErr?.message || geminiErr);
+      console.warn('[STEP 6.2] Falling back gracefully to MarketEvaluationEngine.generateReport...');
+      const fallbackReport = MarketEvaluationEngine.generateReport(match, conservativeThreshold);
+      return res.json(fallbackReport);
+    }
   } catch (error: any) {
-    console.error('Error generating AI analysis:', error);
-    res.status(500).json({ error: 'Failed to generate AI analysis', details: error?.message });
+    console.error('EXCEPTION in /api/analyze:');
+    console.error('Message:', error?.message);
+    console.error('Stack trace:', error?.stack);
+    console.error('Offending object:', error);
+    res.status(500).json({ error: 'Failed to generate AI analysis', details: error?.message, stack: error?.stack });
   }
 });
 

@@ -6,6 +6,7 @@ import {
   TeamPerformanceSummary,
   MatchPerformanceAnalysis
 } from '../types/index.js';
+import { DataQualityEngine, XaiFactorEngine, MarketEvaluationEngine } from './AnalysisEngine.js';
 
 /**
  * MatchAnalysisEngine
@@ -21,36 +22,37 @@ export class MatchAnalysisEngine {
    * 1. Team Performance Analyzer
    */
   public static analyzeTeamPerformance(team: TeamStats, isHomeTeam: boolean): TeamPerformanceSummary {
-    const totalPlayed = team.played || 1;
-    const winRateOverall = Math.round((team.wins / totalPlayed) * 100);
-    const recent5 = team.recentForm ? team.recentForm.slice(-5) : ['W', 'D', 'W', 'W', 'L'];
-    // Generate synthetic 10 match form by combining recentForm with overall win tendencies if not explicitly provided
+    const totalPlayed = team.played || 0;
+    const winRateOverall = totalPlayed > 0 ? Math.round((team.wins / totalPlayed) * 100) : 0;
+    const recent5 = team.recentForm ? team.recentForm.slice(-5) : [];
+    const recent10 = team.recentForm ? team.recentForm.slice(-10) : [];
+
     const wins5 = recent5.filter(r => r === 'W').length;
     const draws5 = recent5.filter(r => r === 'D').length;
-    const losses5 = recent5.filter(r => r === 'L').length;
     
-    const winRate5 = Math.round((wins5 / recent5.length) * 100);
+    const winRate5 = recent5.length > 0 ? Math.round((wins5 / recent5.length) * 100) : 0;
     const points5 = (wins5 * 3) + draws5;
-    const pointsPerMatch5 = parseFloat((points5 / recent5.length).toFixed(2));
+    const pointsPerMatch5 = recent5.length > 0 ? parseFloat((points5 / recent5.length).toFixed(2)) : 0;
 
-    const avgGoalsScored = parseFloat((team.goalsFor / totalPlayed).toFixed(2));
-    const avgGoalsConceded = parseFloat((team.goalsAgainst / totalPlayed).toFixed(2));
+    const avgGoalsScored = totalPlayed > 0 ? parseFloat((team.goalsFor / totalPlayed).toFixed(2)) : 0;
+    const avgGoalsConceded = totalPlayed > 0 ? parseFloat((team.goalsAgainst / totalPlayed).toFixed(2)) : 0;
 
     // Home vs Away specific metrics
-    const homeGoalsScoredAvg = team.homeGoalsFor ? parseFloat((team.homeGoalsFor / Math.max(1, Math.round(totalPlayed / 2))).toFixed(2)) : parseFloat((avgGoalsScored * 1.15).toFixed(2));
-    const homeGoalsConcededAvg = team.homeGoalsAgainst ? parseFloat((team.homeGoalsAgainst / Math.max(1, Math.round(totalPlayed / 2))).toFixed(2)) : parseFloat((avgGoalsConceded * 0.85).toFixed(2));
-    const awayGoalsScoredAvg = team.awayGoalsFor ? parseFloat((team.awayGoalsFor / Math.max(1, Math.round(totalPlayed / 2))).toFixed(2)) : parseFloat((avgGoalsScored * 0.85).toFixed(2));
-    const awayGoalsConcededAvg = team.awayGoalsAgainst ? parseFloat((team.awayGoalsAgainst / Math.max(1, Math.round(totalPlayed / 2))).toFixed(2)) : parseFloat((avgGoalsConceded * 1.15).toFixed(2));
+    const homeGamesCount = Math.max(1, Math.round(totalPlayed / 2));
+    const homeGoalsScoredAvg = team.homeGoalsFor != null ? parseFloat((team.homeGoalsFor / homeGamesCount).toFixed(2)) : parseFloat((avgGoalsScored * 1.15).toFixed(2));
+    const homeGoalsConcededAvg = team.homeGoalsAgainst != null ? parseFloat((team.homeGoalsAgainst / homeGamesCount).toFixed(2)) : parseFloat((avgGoalsConceded * 0.85).toFixed(2));
+    const awayGoalsScoredAvg = team.awayGoalsFor != null ? parseFloat((team.awayGoalsFor / homeGamesCount).toFixed(2)) : parseFloat((avgGoalsScored * 0.85).toFixed(2));
+    const awayGoalsConcededAvg = team.awayGoalsAgainst != null ? parseFloat((team.awayGoalsAgainst / homeGamesCount).toFixed(2)) : parseFloat((avgGoalsConceded * 1.15).toFixed(2));
 
-    const homeWinRate = isHomeTeam ? Math.min(95, Math.max(30, winRateOverall + 12)) : Math.max(15, winRateOverall - 8);
-    const awayWinRate = !isHomeTeam ? Math.max(15, winRateOverall - 8) : Math.min(90, winRateOverall + 8);
+    const homeWinRate = isHomeTeam ? Math.min(95, Math.max(10, winRateOverall + 12)) : Math.max(10, winRateOverall - 8);
+    const awayWinRate = !isHomeTeam ? Math.max(10, winRateOverall - 8) : Math.min(90, winRateOverall + 8);
 
     return {
       teamName: team.name,
       last5Form: recent5 as ('W' | 'D' | 'L')[],
-      last10Form: [...(recent5 as ('W' | 'D' | 'L')[]), 'W', 'D', 'W', 'L', 'W'],
+      last10Form: recent10 as ('W' | 'D' | 'L')[],
       winRate5: winRate5,
-      winRate10: Math.round((winRate5 * 0.6) + (winRateOverall * 0.4)),
+      winRate10: recent10.length > 0 ? Math.round((recent10.filter(r => r === 'W').length / recent10.length) * 100) : winRateOverall,
       pointsPerMatch5: pointsPerMatch5,
       avgGoalsScored5: avgGoalsScored,
       avgGoalsConceded5: avgGoalsConceded,
@@ -60,10 +62,10 @@ export class MatchAnalysisEngine {
       homeGoalsConcededAvg: homeGoalsConcededAvg,
       awayGoalsScoredAvg: awayGoalsScoredAvg,
       awayGoalsConcededAvg: awayGoalsConcededAvg,
-      cleanSheetRate: team.cleanSheetRate || 40,
-      failedToScoreRate: team.failedToScoreRate || 15,
-      xGAvg: team.xGFor || 1.8,
-      xGAAvg: team.xGAgainst || 1.0
+      cleanSheetRate: team.cleanSheetRate || 0,
+      failedToScoreRate: team.failedToScoreRate || 0,
+      xGAvg: team.xGFor || 0,
+      xGAAvg: team.xGAgainst || 0
     };
   }
 
@@ -169,174 +171,24 @@ export class MatchAnalysisEngine {
       return 'RIESGO_ALTO';
     };
 
-    const markets: MarketConfidence[] = [
-      {
-        id: `${match.id}_m_home_score`,
-        category: 'EQUIPO_GOLES',
-        marketName: `${match.homeTeam.name} Marca Al Menos 1 Gol`,
-        confidenceScore: homeScoreConfidence,
-        starRating: homeScoreConfidence >= 88 ? 5 : homeScoreConfidence >= 78 ? 4 : 3,
-        odds: match.odds.homeOver15 || parseFloat((1.12 + (100 - homeScoreConfidence) * 0.005).toFixed(2)),
-        fairOdds: parseFloat((1 / (homeScoreProb / 100)).toFixed(2)),
-        valueEdge: parseFloat(((homeScoreConfidence - 70) * 0.35).toFixed(1)),
-        riskTier: getRiskTier(homeScoreConfidence),
-        aiRationale: `Motor de análisis confirma un ${homeScoreProb}% de probabilidad. ${match.homeTeam.name} promedia ${homePerf.homeGoalsScoredAvg} goles por partido como local con ${match.homeTeam.xGFor} xG, mientras ${match.awayTeam.name} concede un promedio de ${awayPerf.awayGoalsConcededAvg} goles fuera de casa.`,
-        supportingStats: [
-          `xG Local: ${match.homeTeam.xGFor}`,
-          `Forma últimos 5: ${homePerf.last5Form.join('-')}`,
-          `Goles anotados local: ${homePerf.homeGoalsScoredAvg}/pj`,
-          `Valla invicta rival fuera: ${match.awayTeam.cleanSheetRate}%`
-        ]
-      },
-      {
-        id: `${match.id}_m_over15`,
-        category: 'GOLES',
-        marketName: 'Over 1.5 Goles Totales',
-        confidenceScore: over15Confidence,
-        starRating: over15Confidence >= 88 ? 5 : over15Confidence >= 78 ? 4 : 3,
-        odds: match.odds.over15 || parseFloat((1.18 + (100 - over15Confidence) * 0.006).toFixed(2)),
-        fairOdds: parseFloat((1 / (over15Prob / 100)).toFixed(2)),
-        valueEdge: parseFloat(((over15Confidence - 68) * 0.3).toFixed(1)),
-        riskTier: getRiskTier(over15Confidence),
-        aiRationale: `Evaluación de xG acumulado de ${combinedXg.toFixed(2)} goles conjuntos. ${match.homeTeam.name} anotó en el ${100 - match.homeTeam.failedToScoreRate}% de sus partidos y ${match.awayTeam.name} en el ${100 - match.awayTeam.failedToScoreRate}%.`,
-        supportingStats: [
-          `xG Conjunto: ${combinedXg.toFixed(2)}`,
-          `Promedio H2H: ${h2hSummary.avgTotalGoals} goles/pj`,
-          `Tiros a puerta combinados: ${(match.homeTeam.avgShotsOnTarget + match.awayTeam.avgShotsOnTarget).toFixed(1)}`
-        ]
-      },
-      {
-        id: `${match.id}_m_dc_1x`,
-        category: 'RESULTADO',
-        marketName: `Doble Oportunidad (${match.homeTeam.shortName} o Empate)`,
-        confidenceScore: dc1xConfidence,
-        starRating: dc1xConfidence >= 88 ? 5 : dc1xConfidence >= 78 ? 4 : 3,
-        odds: parseFloat((1.20 + (100 - dc1xConfidence) * 0.007).toFixed(2)),
-        fairOdds: parseFloat((1 / (dc1xProb / 100)).toFixed(2)),
-        valueEdge: 8.4,
-        riskTier: getRiskTier(dc1xConfidence),
-        aiRationale: `${match.homeTeam.name} ostenta una tasa del ${homePerf.homeWinRate}% de invicto/victoria en casa con ${homePerf.pointsPerMatch5} puntos por partido en sus últimos 5 compromisos.`,
-        supportingStats: [
-          `Puntos/partido últimos 5: ${homePerf.pointsPerMatch5}`,
-          `Posesión Promedio: ${match.homeTeam.avgPossession}%`,
-          `Bajas rivales: ${match.awayTeam.keyInjuries.length || 'Sin bajas'}`
-        ]
-      },
-      {
-        id: `${match.id}_m_dnb_home`,
-        category: 'RESULTADO',
-        marketName: `Apuesta Sin Empate: ${match.homeTeam.name} (DNB 1)`,
-        confidenceScore: dnbHomeConfidence,
-        starRating: dnbHomeConfidence >= 85 ? 5 : dnbHomeConfidence >= 75 ? 4 : 3,
-        odds: match.odds.dnbHome || 1.35,
-        fairOdds: parseFloat((1 / (dnbHomeProb / 100)).toFixed(2)),
-        valueEdge: 8.0,
-        riskTier: getRiskTier(dnbHomeConfidence),
-        aiRationale: `Cobertura total en caso de tabla. ${match.homeTeam.name} presenta mayor solidez defensiva (xGA ${match.homeTeam.xGAgainst}) e imbatibilidad en casa.`,
-        supportingStats: [
-          `xGA Local: ${match.homeTeam.xGAgainst}`,
-          `Forma 10 partidos: ${homePerf.last10Form.slice(0, 5).join('')}...`,
-          `H2H victorias locales: ${h2hSummary.homeWins}/${h2hSummary.totalPlayed}`
-        ]
-      },
-      {
-        id: `${match.id}_m_btts_yes`,
-        category: 'AMBOS_MARCAN',
-        marketName: 'Ambos Equipos Anotan (BTTS Sí)',
-        confidenceScore: bttsConfidence,
-        starRating: bttsConfidence >= 85 ? 5 : bttsConfidence >= 75 ? 4 : 3,
-        odds: match.odds.bttsYes,
-        fairOdds: parseFloat((1 / (bttsProb / 100)).toFixed(2)),
-        valueEdge: 6.8,
-        riskTier: getRiskTier(bttsConfidence),
-        aiRationale: `Probabilidad del ${bttsProb}%. ${match.awayTeam.name} registra ${match.awayTeam.avgShotsOnTarget} remates a puerta por salida, mientras ${match.homeTeam.name} encajó en el ${100 - match.homeTeam.cleanSheetRate}% de partidos recíprocos.`,
-        supportingStats: [
-          `Remates a Puerta Rivales: ${match.awayTeam.avgShotsOnTarget}`,
-          `H2H BTTS Rate: ${h2hSummary.bttsRate}%`,
-          `Goles Favor Visitante: ${match.awayTeam.goalsFor}`
-        ]
-      },
-      {
-        id: `${match.id}_m_over25`,
-        category: 'GOLES',
-        marketName: 'Over 2.5 Goles Totales',
-        confidenceScore: over25Confidence,
-        starRating: over25Confidence >= 75 ? 4 : 3,
-        odds: match.odds.over25,
-        fairOdds: parseFloat((1 / (over25Prob / 100)).toFixed(2)),
-        valueEdge: 7.2,
-        riskTier: getRiskTier(over25Confidence),
-        aiRationale: `Proyección xG de ${combinedXg.toFixed(2)} con tendencia a partido abierto si se rompe el marcador en el primer tiempo.`,
-        supportingStats: [
-          `Proyección xG: ${combinedXg.toFixed(2)}`,
-          `Promedio Goles Liga: 2.75`
-        ]
-      },
-      {
-        id: `${match.id}_m_home_win`,
-        category: 'RESULTADO',
-        marketName: `Victoria Directa: ${match.homeTeam.name}`,
-        confidenceScore: homeWinConfidence,
-        starRating: homeWinConfidence >= 75 ? 4 : 3,
-        odds: match.odds.homeWin,
-        fairOdds: parseFloat((1 / (homeWinProb / 100)).toFixed(2)),
-        valueEdge: 5.1,
-        riskTier: getRiskTier(homeWinConfidence),
-        aiRationale: `Probabilidad de victoria directa del ${homeWinProb}%. Factor campo positivo (${homeAdvantageScore} pts) y respaldo de cuota.`,
-        supportingStats: [
-          `Probabilidad Modelo: ${homeWinProb}%`,
-          `Récord Local: ${match.homeTeam.wins}W-${match.homeTeam.draws}D-${match.homeTeam.losses}L`
-        ]
-      },
-      {
-        id: `${match.id}_m_away_win`,
-        category: 'RESULTADO',
-        marketName: `Victoria Directa: ${match.awayTeam.name}`,
-        confidenceScore: awayWinConfidence,
-        starRating: awayWinConfidence >= 75 ? 4 : 3,
-        odds: match.odds.awayWin,
-        fairOdds: parseFloat((1 / (awayWinProb / 100)).toFixed(2)),
-        valueEdge: 4.2,
-        riskTier: getRiskTier(awayWinConfidence),
-        aiRationale: `Probabilidad del ${awayWinProb}%. ${match.awayTeam.name} registra ${awayPerf.winRate5}% de victorias en sus últimos 5 encuentros.`,
-        supportingStats: [
-          `Probabilidad Visitante: ${awayWinProb}%`,
-          `Forma 5: ${awayPerf.last5Form.join('-')}`
-        ]
-      },
-      {
-        id: `${match.id}_m_dc_x2`,
-        category: 'RESULTADO',
-        marketName: `Doble Oportunidad (Empate o ${match.awayTeam.shortName})`,
-        confidenceScore: dcX2Confidence,
-        starRating: dcX2Confidence >= 75 ? 4 : 3,
-        odds: parseFloat((1.45 + (100 - dcX2Confidence) * 0.008).toFixed(2)),
-        fairOdds: parseFloat((1 / (dcX2Prob / 100)).toFixed(2)),
-        valueEdge: 5.5,
-        riskTier: getRiskTier(dcX2Confidence),
-        aiRationale: `Probabilidad combinada del ${dcX2Prob}%. Cobertura para el visitante ante un planteamiento reactivo.`,
-        supportingStats: [
-          `Tasa Invicto Visitante: ${100 - Math.round((match.awayTeam.losses / match.awayTeam.played) * 100)}%`
-        ]
+    const perfAnalysis = {
+      homePerformance: homePerf,
+      awayPerformance: awayPerf,
+      h2hSummary: h2hSummary,
+      confidenceMetrics: {
+        formWeight: 25,
+        goalTrendWeight: 30,
+        homeAdvantageWeight: 20,
+        standingWeight: 15,
+        h2hWeight: 10
       }
-    ];
+    };
 
-    const sortedMarkets = markets.sort((a, b) => b.confidenceScore - a.confidenceScore);
+    const sortedMarkets = MarketEvaluationEngine.evaluateAllMarkets(match, perfAnalysis);
 
     return {
       marketRankings: sortedMarkets,
-      performanceAnalysis: {
-        homePerformance: homePerf,
-        awayPerformance: awayPerf,
-        h2hSummary: h2hSummary,
-        confidenceMetrics: {
-          formWeight: 25,
-          goalTrendWeight: 30,
-          homeAdvantageWeight: 20,
-          standingWeight: 15,
-          h2hWeight: 10
-        }
-      }
+      performanceAnalysis: perfAnalysis
     };
   }
 
@@ -390,7 +242,13 @@ export class MatchAnalysisEngine {
       ],
       verdict: `El modelo estadístico destaca "${topOpportunity?.marketName}" como la opción con mayor nivel de confianza (${topOpportunity?.confidenceScore}% de estabilidad).`,
       conservativeThreshold: conservativeThreshold,
-      performanceAnalysis: performanceAnalysis
+      performanceAnalysis: performanceAnalysis,
+      dqi: DataQualityEngine.calculateDQI(match),
+      overallModelConfidence: Math.min(98, Math.max(40, Math.round(
+        0.6 * DataQualityEngine.calculateDQI(match).score + 0.4 * (topOpportunity ? topOpportunity.modelConfidence || 80 : 80)
+      ))),
+      overallDataQuality: DataQualityEngine.calculateDQI(match).score,
+      reliabilityWarnings: DataQualityEngine.calculateDQI(match).warningMessage ? [DataQualityEngine.calculateDQI(match).warningMessage!] : []
     };
   }
 }
