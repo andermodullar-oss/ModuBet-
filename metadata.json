@@ -1,0 +1,6 @@
+{
+  "name": "ModuBet IA",
+  "description": "Professional AI-powered football match analyzer, statistics scanner, live engine, and prediction accuracy tracker.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
