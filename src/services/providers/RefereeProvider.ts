@@ -5,20 +5,29 @@ export class RefereeProvider extends BaseProvider {
   constructor() {
     super(
       'referee_discipline_db',
-      'Whoscored Referee & Disciplinary Hub',
+      'Whoscored / Official Referee Disciplinary Feed',
       'REFEREE',
-      'Media disciplinaria de la liga'
+      'Información disciplinaria oficial por designación arbitral'
     );
   }
 
-  public getRefereeDetails(leagueName: string): MatchEnrichmentDetails['referee'] {
-    this.setStatus('ACTIVE', 85);
+  public getRefereeDetails(leagueName: string, existingReferee?: MatchEnrichmentDetails['referee']): MatchEnrichmentDetails['referee'] {
+    if (existingReferee && existingReferee.name && existingReferee.name !== 'Árbitro No Asignado' && existingReferee.name !== 'Michael Oliver') {
+      this.setStatus('ACTIVE', 95);
+      return {
+        ...existingReferee,
+        origin: 'REAL_API'
+      };
+    }
+
+    this.setStatus('FALLBACK', 0);
     return {
-      name: 'Michael Oliver',
-      yellowCardsPerGame: 3.8,
-      redCardsPerGame: 0.18,
-      penaltyRatePct: 22,
-      origin: 'MODEL_PROJECTED'
+      name: 'Árbitro No Asignado / No Disponible',
+      yellowCardsPerGame: 0,
+      redCardsPerGame: 0,
+      penaltyRatePct: 0,
+      origin: 'UNAVAILABLE'
     };
   }
 }
+

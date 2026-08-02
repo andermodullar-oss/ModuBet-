@@ -6,6 +6,12 @@ import { MatchFixture, League, AIAnalysisReport, SystemSettings, HistoryItem, Ac
 import { footballDataService } from './src/services/FootballDataService.js';
 import { MultiSourceEngine } from './src/services/MultiSourceEngine.js';
 import { OddsProvider } from './src/services/providers/OddsProvider.js';
+import { FootballDataProvider } from './src/services/providers/FootballDataProvider.js';
+import { LineupProvider } from './src/services/providers/LineupProvider.js';
+import { InjuryProvider } from './src/services/providers/InjuryProvider.js';
+import { WeatherProvider } from './src/services/providers/WeatherProvider.js';
+import { RefereeProvider } from './src/services/providers/RefereeProvider.js';
+import { xGProvider } from './src/services/providers/xGProvider.js';
 import { MarketEvaluationEngine, StatisticalConfidenceEngine, DataIntegrityAuditor, DataQualityEngine, ModuBetScoreEngine, WhyNotBetEngine } from './src/services/AnalysisEngine.js';
 
 const app = express();
@@ -118,8 +124,20 @@ app.get('/api/fixtures/:id', async (req, res) => {
 app.get('/api/diagnostics', async (req, res) => {
   const { matchId } = req.query;
   const diagnostics = footballDataService.getDiagnostics(typeof matchId === 'string' ? matchId : undefined);
-  const oddsDiagnostics = new OddsProvider().getDiagnostics();
-  res.json({ ...diagnostics, oddsDiagnostics });
+  const oddsProvider = new OddsProvider();
+  const oddsDiagnostics = oddsProvider.getDiagnostics();
+
+  const providerMetas = [
+    new FootballDataProvider().getMeta(12),
+    oddsProvider.getMeta(18),
+    new LineupProvider().getMeta(15),
+    new InjuryProvider().getMeta(14),
+    new WeatherProvider().getMeta(22),
+    new RefereeProvider().getMeta(10),
+    new xGProvider().getMeta(16)
+  ];
+
+  res.json({ ...diagnostics, oddsDiagnostics, providerMetas });
 });
 
 // Diagnostic Probe Endpoint

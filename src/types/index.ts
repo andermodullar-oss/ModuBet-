@@ -19,7 +19,8 @@ export type MetricOrigin =
   | 'CALCULATED'
   | 'MODEL_ESTIMATION'
   | 'MULTI_SOURCE'
-  | 'UNKNOWN';
+  | 'UNKNOWN'
+  | 'UNAVAILABLE';
 
 export interface MetricDataAudit {
   metricName: string;

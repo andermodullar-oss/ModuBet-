@@ -1,4 +1,4 @@
-import { MatchFixture, ProviderMeta, MatchEnrichmentDetails } from '../types/index.js';
+import { MatchFixture, ProviderMeta, MatchEnrichmentDetails, MatchLineup, MetricOrigin } from '../types/index.js';
 import { FootballDataProvider } from './providers/FootballDataProvider.js';
 import { OddsProvider } from './providers/OddsProvider.ts';
 import { LineupProvider } from './providers/LineupProvider.js';
@@ -31,25 +31,44 @@ export class MultiSourceEngine {
     return enriched;
   }
 
+  private async withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallbackValue: T): Promise<T> {
+    let timer: NodeJS.Timeout;
+    const timeoutPromise = new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallbackValue), timeoutMs);
+    });
+    return Promise.race([
+      promise.then((res) => { clearTimeout(timer); return res; }),
+      timeoutPromise
+    ]);
+  }
+
   private async processMatchEnrichment(match: MatchFixture): Promise<MatchFixture> {
     const start = Date.now();
 
     // 1. Attempt Real Odds Ingestion if current odds are not REAL_API
     let currentOdds = match.odds;
-    if (currentOdds?.origin !== 'REAL_API' && currentOdds?.origin !== 'REAL_API_FACT') {
-      const realOdds = await this.oddsProvider.fetchRealOddsForMatch(
-        match.homeTeam.name,
-        match.awayTeam.name,
-        match.league,
-        parseInt((match.id || '').replace('real_', ''), 10) || undefined
-      );
-      if (realOdds && realOdds.origin === 'REAL_API') {
-        currentOdds = realOdds;
+    try {
+      if (currentOdds?.origin !== 'REAL_API' && currentOdds?.origin !== 'REAL_API_FACT') {
+        const realOdds = await this.withTimeout(
+          this.oddsProvider.fetchRealOddsForMatch(
+            match.homeTeam.name,
+            match.awayTeam.name,
+            match.league,
+            parseInt((match.id || '').replace('real_', ''), 10) || undefined
+          ),
+          2500,
+          null
+        );
+        if (realOdds && realOdds.origin === 'REAL_API') {
+          currentOdds = realOdds;
+        }
       }
+    } catch (e) {
+      console.warn('[MultiSourceEngine] Error during odds enrichment:', e);
     }
 
-    // Analyze Odds Movement & Odds Feeds
-    const oddsMovement = this.oddsProvider.analyzeOddsMovement(
+    // Analyze Odds Movement & Odds Feeds safely
+    let oddsMovement = this.oddsProvider.analyzeOddsMovement(
       {
         ...currentOdds,
         homeWin: currentOdds.openingHomeWin || parseFloat((currentOdds.homeWin * 1.05).toFixed(2)),
@@ -57,19 +76,66 @@ export class MultiSourceEngine {
       },
       currentOdds
     );
-    const oddsFeeds = this.oddsProvider.getOddsFeeds(currentOdds);
+    let oddsFeeds = this.oddsProvider.getOddsFeeds(currentOdds);
 
     // 2. Lineup & Injury Status Analysis
-    const homeLineupRes = this.lineupProvider.getLineupData(match.homeTeam.name, match.homeTeam.lineup);
-    const awayLineupRes = this.lineupProvider.getLineupData(match.awayTeam.name, match.awayTeam.lineup);
+    let homeLineupRes: { lineup?: MatchLineup; isAvailable: boolean } = { lineup: match.homeTeam.lineup, isAvailable: false };
+    let awayLineupRes: { lineup?: MatchLineup; isAvailable: boolean } = { lineup: match.awayTeam.lineup, isAvailable: false };
+    try {
+      homeLineupRes = this.lineupProvider.getLineupData(match.homeTeam.name, match.homeTeam.lineup);
+      awayLineupRes = this.lineupProvider.getLineupData(match.awayTeam.name, match.awayTeam.lineup);
+    } catch (e) {
+      console.warn('[MultiSourceEngine] Error during lineup processing:', e);
+    }
 
-    const homeInjuryRes = this.injuryProvider.getInjuryData(match.homeTeam.name, match.homeTeam.injuryDetails);
-    const awayInjuryRes = this.injuryProvider.getInjuryData(match.awayTeam.name, match.awayTeam.injuryDetails);
+    let homeInjuryRes = { injuries: match.homeTeam.injuryDetails || [], isConfirmed: false };
+    let awayInjuryRes = { injuries: match.awayTeam.injuryDetails || [], isConfirmed: false };
+    try {
+      homeInjuryRes = this.injuryProvider.getInjuryData(match.homeTeam.name, match.homeTeam.injuryDetails);
+      awayInjuryRes = this.injuryProvider.getInjuryData(match.awayTeam.name, match.awayTeam.injuryDetails);
+    } catch (e) {
+      console.warn('[MultiSourceEngine] Error during injury processing:', e);
+    }
 
     // 3. Additional Context Enrichment (Weather, Referee, Stadium, Rest Days)
-    const weather = this.weatherProvider.getWeatherDetails(match.country || 'Londres', match.matchDate);
-    const referee = this.refereeProvider.getRefereeDetails(match.league);
-    const xgData = this.xGProvider.getXGData(match.homeTeam.name, match.awayTeam.name);
+    let weather: MatchEnrichmentDetails['weather'] = {
+      temperatureC: 0,
+      condition: 'Información meteorológica no disponible',
+      humidityPct: 0,
+      windKmH: 0,
+      rainProbabilityPct: 0,
+      origin: 'UNAVAILABLE'
+    };
+    try {
+      const city = match.country || 'Londres';
+      weather = await this.withTimeout(
+        this.weatherProvider.getWeatherDetails(city, match.matchDate),
+        2000,
+        weather
+      );
+    } catch (e) {
+      console.warn('[MultiSourceEngine] Error during weather processing:', e);
+    }
+
+    let referee: MatchEnrichmentDetails['referee'] = {
+      name: 'Árbitro No Asignado / No Disponible',
+      yellowCardsPerGame: 0,
+      redCardsPerGame: 0,
+      penaltyRatePct: 0,
+      origin: 'UNAVAILABLE'
+    };
+    try {
+      referee = this.refereeProvider.getRefereeDetails(match.league, match.enrichment?.referee);
+    } catch (e) {
+      console.warn('[MultiSourceEngine] Error during referee processing:', e);
+    }
+
+    let xgData: { homeXG: number; awayXG: number; origin: MetricOrigin } = { homeXG: 0, awayXG: 0, origin: 'UNAVAILABLE' };
+    try {
+      xgData = this.xGProvider.getXGData(match.homeTeam.name, match.awayTeam.name, match.homeTeam, match.awayTeam);
+    } catch (e) {
+      console.warn('[MultiSourceEngine] Error during xG processing:', e);
+    }
 
     const enrichment: MatchEnrichmentDetails = {
       stadium: { name: `${match.homeTeam.name} Stadium`, city: match.country || 'Ciudad Principal', origin: 'MODEL_PROJECTED' },
@@ -88,11 +154,9 @@ export class MultiSourceEngine {
       this.lineupProvider.getMeta(15),
       this.injuryProvider.getMeta(14),
       this.weatherProvider.getMeta(22),
-      this.refereeProvider.getRefereeDetails ? this.refereeProvider.getMeta(10) : this.refereeProvider.getMeta(10),
+      this.refereeProvider.getMeta(10),
       this.xGProvider.getMeta(16)
     ];
-
-    const elapsed = Date.now() - start;
 
     return {
       ...match,

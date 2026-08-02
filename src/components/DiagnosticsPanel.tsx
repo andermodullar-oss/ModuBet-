@@ -12,6 +12,16 @@ interface ProbeResult {
   responseSnippet: string;
 }
 
+interface ProviderMeta {
+  id: string;
+  name: string;
+  type: string;
+  status: 'ACTIVE' | 'DEGRADED' | 'DISCONNECTED' | 'FALLBACK' | 'RATE_LIMITED' | 'ERROR';
+  qualityScore: number;
+  lastUpdated: string;
+  description: string;
+}
+
 interface DiagnosticsData {
   providerStatus: {
     mode: string;
@@ -52,6 +62,7 @@ interface DiagnosticsData {
     homeTeam: string | null;
     awayTeam: string | null;
   };
+  providerMetas?: ProviderMeta[];
   oddsDiagnostics?: {
     apiKeysConfigured: {
       theOddsApi: boolean;
@@ -236,7 +247,58 @@ export function DiagnosticsPanel({ selectedMatch }: DiagnosticsPanelProps) {
                   </div>
                 </div>
 
-                {/* 1.5 Real Bookmaker Odds Provider Status */}
+                {/* 1.6 Individual Providers Status Audit */}
+                {data.providerMetas && data.providerMetas.length > 0 && (
+                  <div className="p-3.5 bg-slate-950/50 border border-slate-800 rounded-xl space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400 font-bold uppercase text-[10px] tracking-wider flex items-center gap-1.5">
+                        <Layers className="w-3 h-3 text-cyan-400" /> Auditoría Individual de Proveedores (7 MultiSource Engines)
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-mono">DQI Provenance Audit</span>
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      {data.providerMetas.map((prov) => {
+                        const isConnected = prov.status === 'ACTIVE';
+                        const isRateLimited = prov.status === 'RATE_LIMITED';
+                        const isError = prov.status === 'ERROR' || prov.status === 'DEGRADED';
+                        
+                        let badgeClass = 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+                        let badgeText = 'FALLBACK / NO DISPONIBLE';
+
+                        if (isConnected) {
+                          badgeClass = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+                          badgeText = 'CONECTADO (REAL API / STAT)';
+                        } else if (isRateLimited) {
+                          badgeClass = 'bg-orange-500/20 text-orange-300 border-orange-500/30';
+                          badgeText = 'RATE LIMITED';
+                        } else if (isError) {
+                          badgeClass = 'bg-rose-500/20 text-rose-300 border-rose-500/30';
+                          badgeText = 'ERROR / DEGRADADO';
+                        }
+
+                        return (
+                          <div key={prov.id} className="p-2.5 bg-slate-900/90 border border-slate-800 rounded-lg flex flex-col gap-1 text-[11px]">
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-white flex items-center gap-1.5">
+                                <span>{prov.name}</span>
+                                <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400 font-mono">{prov.type}</span>
+                              </span>
+                              <span className={`px-2 py-0.5 rounded text-[9.5px] font-mono font-bold border ${badgeClass}`}>
+                                {badgeText}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-400 leading-tight">{prov.description}</p>
+                            <div className="flex items-center justify-between text-[9.5px] text-slate-500 font-mono pt-0.5">
+                              <span>Calidad DQI: <strong className={prov.qualityScore > 70 ? 'text-emerald-400' : 'text-slate-400'}>{prov.qualityScore}/100</strong></span>
+                              <span>ID: {prov.id}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 {data.oddsDiagnostics && (
                   <div className="p-3.5 bg-slate-950/50 border border-amber-500/30 rounded-xl space-y-2">
                     <div className="flex items-center justify-between">
