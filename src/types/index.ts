@@ -281,6 +281,28 @@ export interface DataQualityIndex {
   missingMetrics: string[];
 }
 
+export interface ConfidenceComponent {
+  score: number;
+  weight: number;
+  maxScore: number;
+  label: string;
+  explanation: string;
+}
+
+export interface ModelConfidenceBreakdown {
+  overallScore: number;
+  formula: string;
+  components: {
+    dqi: ConfidenceComponent;
+    sampleSize: ConfidenceComponent;
+    homeAwayDepth: ConfidenceComponent;
+    formStability: ConfidenceComponent;
+    modelMarketAlignment: ConfidenceComponent;
+    oddsReliability: ConfidenceComponent;
+  };
+  explanationText: string;
+}
+
 export interface MarketConfidence {
   id: string;
   category: 'RESULTADO' | 'GOLES' | 'AMBOS_MARCAN' | 'EQUIPO_GOLES' | 'CORNERES' | 'TARJETAS' | 'HANDICAP';
@@ -290,7 +312,7 @@ export interface MarketConfidence {
   odds: number; // Bookmaker Odds
   fairOdds: number; // Fair Odds = 1 / Probability
   valueEdge: number; // (Bookmaker Odds / Fair Odds - 1) * 100
-  riskTier: 'ULTRA_SEGURO' | 'RIESGO_BAJO' | 'RIESGO_MEDIO' | 'RIESGO_ALTO';
+  riskTier: 'ULTRA_SEGURO' | 'RIESGO_CONTROLADO' | 'RIESGO_BAJO' | 'RIESGO_MEDIO' | 'RIESGO_ALTO';
   aiRationale: string;
   supportingStats: string[];
   
@@ -304,6 +326,7 @@ export interface MarketConfidence {
   recommendationText: string;
   isPositiveEV: boolean;
   modelConfidence?: number;
+  confidenceBreakdown?: ModelConfidenceBreakdown;
   dataQualityScore?: number;
   factorContributions?: FactorContribution[];
   xaiExplanation?: XaiExplanation;
@@ -329,11 +352,38 @@ export interface ModuBetScoreBreakdown {
   explanationText: string;
 }
 
+export interface ApprovedOpportunitySummary {
+  marketName: string;
+  confidenceScore: number;
+  modelProbability: number;
+  fairOdds: number;
+  bookmakerOdds: number;
+  expectedValue: number;
+  kellyRecommendation: string;
+  mainSupportingFactors: string[];
+  mainRisks: string[];
+}
+
+export interface RejectedOpportunityBreakdown {
+  hasNegativeEV: boolean;
+  isLowConfidence: boolean;
+  isPoorDataQuality: boolean;
+  hasExcessiveMarketUncertainty: boolean;
+  hasMissingInformation: boolean;
+  missingDetails: string[];
+  evDetails?: string;
+  confidenceDetails?: string;
+  dataQualityDetails?: string;
+  marketUncertaintyDetails?: string;
+}
+
 export interface WhyNotBetExplanation {
   isBetRecommended: boolean;
   primaryReason: string;
   detailedReasons: string[];
   educationalAdvice: string;
+  opportunitySummary?: ApprovedOpportunitySummary;
+  rejectionBreakdown?: RejectedOpportunityBreakdown;
 }
 
 export interface AIAnalysisReport {
@@ -367,6 +417,7 @@ export interface AIAnalysisReport {
 
   dqi?: DataQualityIndex;
   overallModelConfidence?: number;
+  confidenceBreakdown?: ModelConfidenceBreakdown;
   overallDataQuality?: number;
   moduBetScore?: ModuBetScoreBreakdown;
   whyNotBet?: WhyNotBetExplanation;

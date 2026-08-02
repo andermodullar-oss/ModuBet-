@@ -394,6 +394,48 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Model Confidence Breakdown Checklist */}
+            {report.confidenceBreakdown && (
+              <div className="space-y-2 pt-2 border-t border-slate-800/80">
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
+                  <span>Desglose de Confianza Transparente del Modelo ({report.confidenceBreakdown.overallScore}/100)</span>
+                  <span className="font-mono text-[10px] text-slate-400 hidden md:inline">{report.confidenceBreakdown.formula}</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[10px] font-mono">
+                  <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-lg space-y-1">
+                    <div className="text-slate-400 text-[9px] font-sans">DQI (25%)</div>
+                    <div className="text-emerald-400 font-black">{report.confidenceBreakdown.components.dqi.score}/25 pts</div>
+                    <div className="text-[9px] text-slate-500 font-sans leading-tight">{report.confidenceBreakdown.components.dqi.explanation}</div>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-lg space-y-1">
+                    <div className="text-slate-400 text-[9px] font-sans">Muestra (20%)</div>
+                    <div className="text-emerald-400 font-black">{report.confidenceBreakdown.components.sampleSize.score}/20 pts</div>
+                    <div className="text-[9px] text-slate-500 font-sans leading-tight">{report.confidenceBreakdown.components.sampleSize.explanation}</div>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-lg space-y-1">
+                    <div className="text-slate-400 text-[9px] font-sans">Local/Vis (15%)</div>
+                    <div className="text-emerald-400 font-black">{report.confidenceBreakdown.components.homeAwayDepth.score}/15 pts</div>
+                    <div className="text-[9px] text-slate-500 font-sans leading-tight">{report.confidenceBreakdown.components.homeAwayDepth.explanation}</div>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-lg space-y-1">
+                    <div className="text-slate-400 text-[9px] font-sans">Forma (15%)</div>
+                    <div className="text-emerald-400 font-black">{report.confidenceBreakdown.components.formStability.score}/15 pts</div>
+                    <div className="text-[9px] text-slate-500 font-sans leading-tight">{report.confidenceBreakdown.components.formStability.explanation}</div>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-lg space-y-1">
+                    <div className="text-slate-400 text-[9px] font-sans">Alineación (15%)</div>
+                    <div className="text-emerald-400 font-black">{report.confidenceBreakdown.components.modelMarketAlignment.score}/15 pts</div>
+                    <div className="text-[9px] text-slate-500 font-sans leading-tight">{report.confidenceBreakdown.components.modelMarketAlignment.explanation}</div>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-lg space-y-1">
+                    <div className="text-slate-400 text-[9px] font-sans">Cuotas (10%)</div>
+                    <div className="text-emerald-400 font-black">{report.confidenceBreakdown.components.oddsReliability.score}/10 pts</div>
+                    <div className="text-[9px] text-slate-500 font-sans leading-tight">{report.confidenceBreakdown.components.oddsReliability.explanation}</div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* MODUBET SCORE & TRIPLE-PILLAR EXPLAINABILITY PANEL */}
@@ -583,6 +625,90 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
                       }`}>
                         {report.whyNotBet?.primaryReason}
                       </div>
+
+                      {/* APPROVED OPPORTUNITY SUMMARY */}
+                      {report.whyNotBet?.isBetRecommended && report.whyNotBet.opportunitySummary && (
+                        <div className="bg-emerald-950/30 border border-emerald-500/20 p-2.5 rounded-lg space-y-2 text-[10px] font-mono">
+                          <div className="grid grid-cols-3 gap-1.5 text-center">
+                            <div className="bg-slate-900/80 p-1.5 rounded">
+                              <div className="text-slate-400 text-[9px] font-sans">Prob / Cuota Justa</div>
+                              <div className="text-emerald-300 font-bold">{report.whyNotBet.opportunitySummary.modelProbability}% (@{report.whyNotBet.opportunitySummary.fairOdds})</div>
+                            </div>
+                            <div className="bg-slate-900/80 p-1.5 rounded">
+                              <div className="text-slate-400 text-[9px] font-sans">Cuota Casa / EV</div>
+                              <div className="text-emerald-400 font-bold">@{report.whyNotBet.opportunitySummary.bookmakerOdds} (+{report.whyNotBet.opportunitySummary.expectedValue}%)</div>
+                            </div>
+                            <div className="bg-slate-900/80 p-1.5 rounded">
+                              <div className="text-slate-400 text-[9px] font-sans">Kelly / Confianza</div>
+                              <div className="text-cyan-400 font-bold">{report.whyNotBet.opportunitySummary.kellyRecommendation} ({report.whyNotBet.opportunitySummary.confidenceScore}%)</div>
+                            </div>
+                          </div>
+
+                          {report.whyNotBet.opportunitySummary.mainSupportingFactors.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="text-emerald-400 font-bold font-sans text-[10px]">Factores Principales a Favor:</div>
+                              {report.whyNotBet.opportunitySummary.mainSupportingFactors.slice(0, 3).map((f, fIdx) => (
+                                <div key={fIdx} className="text-slate-300 text-[9.5px] leading-tight flex items-start space-x-1">
+                                  <span className="text-emerald-500 font-bold">✓</span>
+                                  <span>{f}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {report.whyNotBet.opportunitySummary.mainRisks.length > 0 && (
+                            <div className="space-y-1 pt-1 border-t border-slate-800">
+                              <div className="text-amber-400 font-bold font-sans text-[10px]">Riesgos Principales Identificados:</div>
+                              {report.whyNotBet.opportunitySummary.mainRisks.slice(0, 2).map((r, rIdx) => (
+                                <div key={rIdx} className="text-slate-400 text-[9.5px] leading-tight flex items-start space-x-1">
+                                  <span className="text-amber-500 font-bold">!</span>
+                                  <span>{r}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* REJECTED BREAKDOWN INDICATORS */}
+                      {!report.whyNotBet?.isBetRecommended && report.whyNotBet?.rejectionBreakdown && (
+                        <div className="bg-slate-900/80 border border-red-500/20 p-2.5 rounded-lg space-y-2 text-[10px] font-mono">
+                          <div className="text-red-400 font-bold font-sans text-[10px]">Factores de Rechazo Cuantitativo:</div>
+                          <div className="grid grid-cols-2 gap-1 text-[9px]">
+                            <div className={`p-1 rounded flex items-center space-x-1 ${
+                              report.whyNotBet.rejectionBreakdown.hasNegativeEV ? 'bg-red-500/20 text-red-300 font-bold' : 'bg-slate-950 text-slate-500'
+                            }`}>
+                              <span>{report.whyNotBet.rejectionBreakdown.hasNegativeEV ? '✕ EV Negativo/Nulo' : '✓ EV Positivo'}</span>
+                            </div>
+                            <div className={`p-1 rounded flex items-center space-x-1 ${
+                              report.whyNotBet.rejectionBreakdown.isLowConfidence ? 'bg-red-500/20 text-red-300 font-bold' : 'bg-slate-950 text-slate-500'
+                            }`}>
+                              <span>{report.whyNotBet.rejectionBreakdown.isLowConfidence ? '✕ Baja Confianza' : '✓ Confianza OK'}</span>
+                            </div>
+                            <div className={`p-1 rounded flex items-center space-x-1 ${
+                              report.whyNotBet.rejectionBreakdown.isPoorDataQuality ? 'bg-amber-500/20 text-amber-300 font-bold' : 'bg-slate-950 text-slate-500'
+                            }`}>
+                              <span>{report.whyNotBet.rejectionBreakdown.isPoorDataQuality ? '⚠ Datos Limitados' : '✓ Datos Calidad'}</span>
+                            </div>
+                            <div className={`p-1 rounded flex items-center space-x-1 ${
+                              report.whyNotBet.rejectionBreakdown.hasExcessiveMarketUncertainty ? 'bg-amber-500/20 text-amber-300 font-bold' : 'bg-slate-950 text-slate-500'
+                            }`}>
+                              <span>{report.whyNotBet.rejectionBreakdown.hasExcessiveMarketUncertainty ? '⚠ Incerteza Mercado' : '✓ Mercado Estable'}</span>
+                            </div>
+                          </div>
+
+                          {report.whyNotBet.rejectionBreakdown.evDetails && (
+                            <div className="text-[9.5px] text-slate-300 font-sans border-t border-slate-800/80 pt-1">
+                              • <span className="text-slate-400 font-semibold">Valor Esperado:</span> {report.whyNotBet.rejectionBreakdown.evDetails}
+                            </div>
+                          )}
+                          {report.whyNotBet.rejectionBreakdown.confidenceDetails && (
+                            <div className="text-[9.5px] text-slate-300 font-sans">
+                              • <span className="text-slate-400 font-semibold">Confianza:</span> {report.whyNotBet.rejectionBreakdown.confidenceDetails}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {report.whyNotBet?.detailedReasons && report.whyNotBet.detailedReasons.length > 0 && (
                         <div className="space-y-1 text-[11px] text-slate-300">
@@ -989,12 +1115,12 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
                         <div className="text-right">
                           <div className="text-[10px] text-slate-500 uppercase font-semibold">Nivel de Riesgo</div>
                           <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${
-                            market.riskTier === 'ULTRA_SEGURO' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' :
+                            market.riskTier === 'ULTRA_SEGURO' || market.riskTier === 'RIESGO_CONTROLADO' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' :
                             market.riskTier === 'RIESGO_BAJO' ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30' :
                             market.riskTier === 'RIESGO_MEDIO' ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' :
                             'bg-red-500/20 text-red-400 border border-red-500/30'
                           }`}>
-                            {market.riskTier.replace('_', ' ')}
+                            {market.riskTier === 'ULTRA_SEGURO' ? 'RIESGO CONTROLADO' : market.riskTier.replace('_', ' ')}
                           </span>
                         </div>
 

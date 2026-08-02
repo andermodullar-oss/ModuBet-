@@ -112,7 +112,7 @@ export class OddsProvider extends BaseProvider {
     }
 
     try {
-      const url = `https://api.the-odds-api.com/v4/sports/${sportKey}/odds/?apiKey=${this.oddsApiKey}&regions=eu,uk,us&markets=h2h,totals,btts&oddsFormat=decimal`;
+      const url = `https://api.the-odds-api.com/v4/sports/${sportKey}/odds/?apiKey=${this.oddsApiKey}&regions=eu,uk,us&markets=h2h,totals&oddsFormat=decimal`;
       console.log(`[OddsProvider] Solicitando cuotas reales a The Odds API (${sportKey})...`);
       const res = await fetch(url);
 

@@ -6,7 +6,7 @@ import {
   TeamPerformanceSummary,
   MatchPerformanceAnalysis
 } from '../types/index.js';
-import { DataQualityEngine, XaiFactorEngine, MarketEvaluationEngine } from './AnalysisEngine.js';
+import { DataQualityEngine, XaiFactorEngine, MarketEvaluationEngine, ExpectedGoalsEngine } from './AnalysisEngine.js';
 
 /**
  * MatchAnalysisEngine
@@ -199,9 +199,19 @@ export class MatchAnalysisEngine {
     const { marketRankings, performanceAnalysis } = this.evaluateAllMarkets(match);
     const topOpportunity = marketRankings.length > 0 ? marketRankings[0] : null;
 
-    const homeWinProb = Math.min(88, Math.max(30, Math.round((1 / match.odds.homeWin) * 88)));
-    const drawProb = Math.min(40, Math.max(15, Math.round((1 / match.odds.draw) * 88)));
-    const awayWinProb = Math.min(80, Math.max(15, Math.round((1 / match.odds.awayWin) * 88)));
+    const xgModel = ExpectedGoalsEngine.calculate(match, performanceAnalysis);
+    const probs = xgModel.probabilities;
+
+    const topScores: { score: string; probability: number }[] = [];
+    for (let i = 0; i <= 4; i++) {
+      for (let j = 0; j <= 4; j++) {
+        topScores.push({
+          score: `${i} - ${j}`,
+          probability: Math.round(xgModel.matrix[i][j] * 100)
+        });
+      }
+    }
+    topScores.sort((a, b) => b.probability - a.probability);
 
     return {
       matchId: match.id,
@@ -213,16 +223,12 @@ export class MatchAnalysisEngine {
         keyTacticalClash: `Presión ofensiva de ${match.homeTeam.name} (${match.homeTeam.avgCorners} córneres/pj) frente al contragolpe de ${match.awayTeam.name}.`
       },
       probabilisticModel: {
-        homeWinProb: homeWinProb,
-        drawProb: drawProb,
-        awayWinProb: awayWinProb,
-        expectedGoalsHome: parseFloat((match.homeTeam.xGFor * 1.05).toFixed(2)),
-        expectedGoalsAway: parseFloat((match.awayTeam.xGFor * 0.92).toFixed(2)),
-        mostLikelyScores: [
-          { score: '2 - 1', probability: 21 },
-          { score: '1 - 1', probability: 18 },
-          { score: '2 - 0', probability: 16 }
-        ]
+        homeWinProb: probs.homeWin,
+        drawProb: probs.draw,
+        awayWinProb: probs.awayWin,
+        expectedGoalsHome: xgModel.lambdaHome,
+        expectedGoalsAway: xgModel.muAway,
+        mostLikelyScores: topScores.slice(0, 3)
       },
       marketRankings: marketRankings,
       topOpportunity: topOpportunity,

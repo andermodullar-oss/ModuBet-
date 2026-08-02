@@ -146,6 +146,13 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
                 Oportunidad Destacada del Día • {topValueMatch.league}
               </span>
+              <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                topValueMatch.dataOrigin === 'REAL_API' || topValueMatch.odds.origin === 'REAL_API'
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                  : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+              }`}>
+                {topValueMatch.dataOrigin === 'REAL_API' || topValueMatch.odds.origin === 'REAL_API' ? 'API REAL' : 'SIMULADO'}
+              </span>
             </div>
             <span className="text-xs font-mono text-slate-400">
               {topValueMatch.matchDate} • {topValueMatch.kickoffTime} HS
@@ -256,7 +263,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 className="bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-xl p-4 space-y-3 transition-all"
               >
                 <div className="flex justify-between items-center text-xs text-slate-400">
-                  <span className="font-semibold text-slate-300">{match.league}</span>
+                  <div className="flex items-center space-x-2">
+                    <span className="font-semibold text-slate-300">{match.league}</span>
+                    <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                      match.dataOrigin === 'REAL_API' || match.odds.origin === 'REAL_API'
+                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                        : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                    }`}>
+                      {match.dataOrigin === 'REAL_API' || match.odds.origin === 'REAL_API' ? 'API REAL' : 'SIMULADO'}
+                    </span>
+                  </div>
                   <span className="font-mono bg-slate-800 px-2 py-0.5 rounded text-[11px]">
                     {match.status === 'LIVE' ? `MIN ${match.minute}'` : match.kickoffTime}
                   </span>

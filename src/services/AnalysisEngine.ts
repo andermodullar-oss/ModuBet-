@@ -17,7 +17,11 @@ import {
   WhyNotBetExplanation,
   OddsMovementAnalysis,
   MatchEnrichmentDetails,
-  ProviderMeta
+  ProviderMeta,
+  ConfidenceComponent,
+  ModelConfidenceBreakdown,
+  ApprovedOpportunitySummary,
+  RejectedOpportunityBreakdown
 } from '../types/index.js';
 import { MatchAnalysisEngine } from './MatchAnalysisEngine.js';
 
@@ -119,6 +123,197 @@ export class DataIntegrityAuditor {
       modelProjectionsCount,
       simulatedCount,
       metrics
+    };
+  }
+}
+
+/**
+ * UNIFIED EXPECTED GOALS (xG) & ATTACK/DEFENSE STRENGTH ENGINE (PHASE 1)
+ * Mathematical foundation using Dixon-Coles & Bivariate Poisson Goal Distributions.
+ * Evaluates real home/away performance, xG trends, goal ratios, form factors, and league baselines.
+ */
+export interface ExpectedGoalsModelResult {
+  lambdaHome: number; // λ (Home Expected Goals)
+  muAway: number;     // μ (Away Expected Goals)
+  homeAttackStrength: number;
+  awayAttackStrength: number;
+  homeDefensiveWeakness: number;
+  awayDefensiveWeakness: number;
+  homeFormFactor: number;
+  awayFormFactor: number;
+  matrix: number[][]; // 9x9 goal probability grid (0..8 goals)
+  probabilities: {
+    homeWin: number;    // % (0-100)
+    draw: number;       // % (0-100)
+    awayWin: number;    // % (0-100)
+    over15: number;     // % (0-100)
+    over25: number;     // % (0-100)
+    under25: number;    // % (0-100)
+    bttsYes: number;    // % (0-100)
+    bttsNo: number;     // % (0-100)
+    dc1X: number;       // % (0-100)
+    dnbHome: number;    // % (0-100)
+    homeOver15: number; // % (0-100)
+  };
+}
+
+export class ExpectedGoalsEngine {
+  // Baseline European Top League Average Goals per Match
+  private static LEAGUE_HOME_GOALS_AVG = 1.45;
+  private static LEAGUE_AWAY_GOALS_AVG = 1.15;
+
+  private static factorial(n: number): number {
+    if (n <= 1) return 1;
+    let res = 1;
+    for (let i = 2; i <= n; i++) res *= i;
+    return res;
+  }
+
+  private static poisson(k: number, mean: number): number {
+    return (Math.pow(mean, k) * Math.exp(-mean)) / this.factorial(k);
+  }
+
+  /**
+   * Calculates Expected Goals (λ Home, μ Away) and exact Poisson/Dixon-Coles goal probabilities.
+   */
+  public static calculate(match: MatchFixture, perf?: MatchPerformanceAnalysis): ExpectedGoalsModelResult {
+    const home = match.homeTeam;
+    const away = match.awayTeam;
+
+    const homePerf = perf?.homePerformance || TeamPerformanceAnalyzer.analyze(home, true);
+    const awayPerf = perf?.awayPerformance || TeamPerformanceAnalyzer.analyze(away, false);
+
+    // 1. Home Attack Strength (GF_Home / LeagueHomeAvg)
+    const homeGF = homePerf.homeGoalsScoredAvg ?? (home.played > 0 ? home.goalsFor / home.played : 1.4);
+    const homeScoredMetric = home.xGFor > 0 ? (homeGF * 0.6 + home.xGFor * 0.4) : homeGF;
+    const homeAttackStrength = Math.max(0.35, Math.min(2.50, homeScoredMetric / this.LEAGUE_HOME_GOALS_AVG));
+
+    // 2. Away Defensive Weakness (GA_Away / LeagueHomeAvg)
+    const awayGA = awayPerf.awayGoalsConcededAvg ?? (away.played > 0 ? away.goalsAgainst / away.played : 1.3);
+    const awayConcededMetric = away.xGAgainst > 0 ? (awayGA * 0.6 + away.xGAgainst * 0.4) : awayGA;
+    const awayDefensiveWeakness = Math.max(0.35, Math.min(2.50, awayConcededMetric / this.LEAGUE_HOME_GOALS_AVG));
+
+    // 3. Away Attack Strength (GF_Away / LeagueAwayAvg)
+    const awayGF = awayPerf.awayGoalsScoredAvg ?? (away.played > 0 ? away.goalsFor / away.played : 1.1);
+    const awayScoredMetric = away.xGFor > 0 ? (awayGF * 0.6 + away.xGFor * 0.4) : awayGF;
+    const awayAttackStrength = Math.max(0.35, Math.min(2.50, awayScoredMetric / this.LEAGUE_AWAY_GOALS_AVG));
+
+    // 4. Home Defensive Weakness (GA_Home / LeagueAwayAvg)
+    const homeGA = homePerf.homeGoalsConcededAvg ?? (home.played > 0 ? home.goalsAgainst / home.played : 1.2);
+    const homeConcededMetric = home.xGAgainst > 0 ? (homeGA * 0.6 + home.xGAgainst * 0.4) : homeGA;
+    const homeDefensiveWeakness = Math.max(0.35, Math.min(2.50, homeConcededMetric / this.LEAGUE_AWAY_GOALS_AVG));
+
+    // 5. Form Multiplier (based on recent PPM vs 1.33 baseline)
+    const homePPM = homePerf.pointsPerMatch5 ?? 1.33;
+    const awayPPM = awayPerf.pointsPerMatch5 ?? 1.33;
+    const homeFormFactor = Math.max(0.85, Math.min(1.15, 1 + (homePPM - 1.33) * 0.08));
+    const awayFormFactor = Math.max(0.85, Math.min(1.15, 1 + (awayPPM - 1.33) * 0.08));
+
+    // 6. Final Expected Goals (λ Home, μ Away)
+    const rawLambda = homeAttackStrength * awayDefensiveWeakness * this.LEAGUE_HOME_GOALS_AVG * homeFormFactor;
+    const rawMu = awayAttackStrength * homeDefensiveWeakness * this.LEAGUE_AWAY_GOALS_AVG * awayFormFactor;
+
+    const lambdaHome = parseFloat(Math.max(0.3, Math.min(4.2, rawLambda)).toFixed(2));
+    const muAway = parseFloat(Math.max(0.2, Math.min(3.8, rawMu)).toFixed(2));
+
+    // 7. Bivariate Goal Matrix (0..8 goals) with Dixon-Coles Low-Score Adjustment
+    const rho = -0.05; // Low-score dependency parameter
+    const matrix: number[][] = [];
+    let sumProb = 0;
+
+    for (let i = 0; i <= 8; i++) {
+      matrix[i] = [];
+      const pI = this.poisson(i, lambdaHome);
+      for (let j = 0; j <= 8; j++) {
+        const pJ = this.poisson(j, muAway);
+        let tau = 1.0;
+        if (i === 0 && j === 0) tau = 1.0 - lambdaHome * muAway * rho;
+        else if (i === 1 && j === 0) tau = 1.0 + muAway * rho;
+        else if (i === 0 && j === 1) tau = 1.0 + lambdaHome * rho;
+        else if (i === 1 && j === 1) tau = 1.0 - rho;
+
+        const probIJ = Math.max(0, pI * pJ * tau);
+        matrix[i][j] = probIJ;
+        sumProb += probIJ;
+      }
+    }
+
+    // Normalize matrix to ensure total probability equals 1.0
+    if (sumProb > 0) {
+      for (let i = 0; i <= 8; i++) {
+        for (let j = 0; j <= 8; j++) {
+          matrix[i][j] /= sumProb;
+        }
+      }
+    }
+
+    // 8. Derive All Market Probabilities from Matrix
+    let homeWinSum = 0;
+    let drawSum = 0;
+    let awayWinSum = 0;
+    let over15Sum = 0;
+    let over25Sum = 0;
+    let under25Sum = 0;
+    let bttsYesSum = 0;
+    let homeOver15Sum = 0;
+
+    for (let i = 0; i <= 8; i++) {
+      for (let j = 0; j <= 8; j++) {
+        const pIJ = matrix[i][j];
+        const totalGoals = i + j;
+
+        if (i > j) homeWinSum += pIJ;
+        else if (i === j) drawSum += pIJ;
+        else awayWinSum += pIJ;
+
+        if (totalGoals > 1.5) over15Sum += pIJ;
+        if (totalGoals > 2.5) over25Sum += pIJ;
+        else under25Sum += pIJ;
+
+        if (i > 0 && j > 0) bttsYesSum += pIJ;
+        if (i > 1.5) homeOver15Sum += pIJ;
+      }
+    }
+
+    const homeWinProb = Math.min(88, Math.max(10, Math.round(homeWinSum * 100)));
+    const drawProb = Math.min(42, Math.max(12, Math.round(drawSum * 100)));
+    const awayWinProb = Math.min(85, Math.max(8, 100 - homeWinProb - drawProb));
+
+    const over15Prob = Math.min(96, Math.max(50, Math.round(over15Sum * 100)));
+    const over25Prob = Math.min(90, Math.max(25, Math.round(over25Sum * 100)));
+    const under25Prob = Math.min(85, Math.max(10, Math.round(under25Sum * 100)));
+    const bttsYesProb = Math.min(88, Math.max(30, Math.round(bttsYesSum * 100)));
+    const bttsNoProb = 100 - bttsYesProb;
+
+    const dc1XProb = Math.min(98, Math.max(50, homeWinProb + drawProb));
+    const dnbHomeProb = (homeWinSum + awayWinSum) > 0 
+      ? Math.round((homeWinSum / (homeWinSum + awayWinSum)) * 100) 
+      : 50;
+    const homeOver15Prob = Math.min(92, Math.max(20, Math.round(homeOver15Sum * 100)));
+
+    return {
+      lambdaHome,
+      muAway,
+      homeAttackStrength: parseFloat(homeAttackStrength.toFixed(2)),
+      awayAttackStrength: parseFloat(awayAttackStrength.toFixed(2)),
+      homeDefensiveWeakness: parseFloat(homeDefensiveWeakness.toFixed(2)),
+      awayDefensiveWeakness: parseFloat(awayDefensiveWeakness.toFixed(2)),
+      homeFormFactor: parseFloat(homeFormFactor.toFixed(2)),
+      awayFormFactor: parseFloat(awayFormFactor.toFixed(2)),
+      matrix,
+      probabilities: {
+        homeWin: homeWinProb,
+        draw: drawProb,
+        awayWin: awayWinProb,
+        over15: over15Prob,
+        over25: over25Prob,
+        under25: under25Prob,
+        bttsYes: bttsYesProb,
+        bttsNo: bttsNoProb,
+        dc1X: dc1XProb,
+        dnbHome: dnbHomeProb,
+        homeOver15: homeOver15Prob
+      }
     };
   }
 }
@@ -226,14 +421,15 @@ export class StatisticalConfidenceEngine {
     const homePerformance = TeamPerformanceAnalyzer.analyze(match.homeTeam, true);
     const awayPerformance = TeamPerformanceAnalyzer.analyze(match.awayTeam, false);
 
-    const totalH2H = match.headToHead.length;
+    const h2hList = match.headToHead || [];
+    const totalH2H = h2hList.length;
     let homeH2HWins = 0;
     let awayH2HWins = 0;
     let drawsH2H = 0;
     let totalH2HGoals = 0;
     let bttsH2HCount = 0;
 
-    match.headToHead.forEach(h => {
+    h2hList.forEach(h => {
       totalH2HGoals += (h.homeScore + h.awayScore);
       if (h.homeScore > 0 && h.awayScore > 0) bttsH2HCount++;
       
@@ -451,7 +647,8 @@ export class XaiFactorEngine {
     match: MatchFixture,
     perf: MatchPerformanceAnalysis,
     dqi: DataQualityIndex,
-    fallbackProb: number
+    modelProbability: number,
+    xgModel?: ExpectedGoalsModelResult
   ): {
     predictionProbability: number;
     modelConfidence: number;
@@ -466,157 +663,195 @@ export class XaiFactorEngine {
     const awayPerf = perf.awayPerformance;
     const h2h = perf.h2hSummary;
 
+    // Consume outputs directly from ExpectedGoalsEngine
+    const xg = xgModel || ExpectedGoalsEngine.calculate(match, perf);
+
     const contributions: FactorContribution[] = [];
     const reliabilityWarnings: string[] = [];
 
     if (dqi.score < 70) {
-      reliabilityWarnings.push('Calidad de datos limitada (DQI < 70%). Muestra ajustada.');
+      reliabilityWarnings.push(`Calidad de datos limitada (DQI: ${dqi.score}/100). Muestra ajustada.`);
     }
     if (home.played < 5 || away.played < 5) {
       reliabilityWarnings.push('Predicción basada en tamaño de muestra reducido (<5 partidos jugados).');
     }
     if (h2h.totalPlayed === 0) {
-      reliabilityWarnings.push('Sin registro de enfrentamientos directos en la temporada actual.');
+      reliabilityWarnings.push('Sin registro de enfrentamientos directos en la muestra.');
     }
-
-    let baseProbability = 50;
-    let finalProb = fallbackProb;
 
     const nameLower = marketName.toLowerCase();
 
+    // Mathematically traceable metrics derived from ExpectedGoalsEngine:
+    const homeAdvantageImpact = 7; // Standard home baseline factor (+7%)
+    const attackStrengthDiff = xg.homeAttackStrength - xg.awayAttackStrength;
+    const defWeaknessDiff = xg.awayDefensiveWeakness - xg.homeDefensiveWeakness;
+    const xgDiff = xg.lambdaHome - xg.muAway;
+    const totalXg = xg.lambdaHome + xg.muAway;
+    const formPpmDiff = (homePerf.pointsPerMatch5 || 1.33) - (awayPerf.pointsPerMatch5 || 1.33);
+    const dqiImpact = dqi.score >= 85 ? 4 : dqi.score < 70 ? -Math.round((70 - dqi.score) * 0.25) : 0;
+
+    let baseProbability = 50;
+
     if (nameLower.includes('victoria directa') && nameLower.includes(home.name.toLowerCase())) {
       baseProbability = 45;
-      const fForm = Math.min(12, Math.max(-12, Math.round((homePerf.pointsPerMatch5 - awayPerf.pointsPerMatch5) * 4.5)));
-      const fHomeAdv = 9;
-      const fAttack = Math.min(10, Math.max(-10, Math.round((home.xGFor - 1.3) * 6)));
-      const fDefense = Math.min(8, Math.max(-8, Math.round((1.4 - away.xGAgainst) * -5)));
-      const fStandings = (home.position && away.position) ? Math.min(6, Math.max(-6, Math.round((away.position - home.position) * 0.7))) : 0;
-      const fH2H = h2h.totalPlayed > 0 ? Math.min(6, Math.max(-6, Math.round(((h2h.homeWins - h2h.awayWins) / h2h.totalPlayed) * 5))) : 0;
+
+      const fHomeAdv = homeAdvantageImpact;
+      const fAttack = Math.min(15, Math.max(-15, Math.round((xg.homeAttackStrength - 1.0) * 12)));
+      const fDefWeakness = Math.min(12, Math.max(-12, Math.round((xg.awayDefensiveWeakness - 1.0) * 10)));
+      const fXgDiff = Math.min(15, Math.max(-15, Math.round(xgDiff * 10)));
+      const fForm = Math.min(10, Math.max(-10, Math.round(formPpmDiff * 4.5)));
 
       contributions.push(
         { factorName: 'Ventaja de Localía', impactValue: fHomeAdv, description: `Factor campo para ${home.name} aporta +${fHomeAdv}%`, type: 'POSITIVE' },
-        { factorName: 'Forma Reciente (PPG)', impactValue: fForm, description: `Diferencial de puntos (${homePerf.pointsPerMatch5} vs ${awayPerf.pointsPerMatch5} PPG) aporta ${fForm >= 0 ? '+' : ''}${fForm}%`, type: fForm >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Fuerza Ofensiva (xG)', impactValue: fAttack, description: `Producción ofensiva local (${home.xGFor} xG) impacta en ${fAttack >= 0 ? '+' : ''}${fAttack}%`, type: fAttack >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Solidez Defensiva Rival', impactValue: fDefense, description: `Concesión defensiva rival (${away.xGAgainst} xGA) modifica la probabilidad en ${fDefense >= 0 ? '+' : ''}${fDefense}%`, type: fDefense >= 0 ? 'POSITIVE' : 'NEGATIVE' }
+        { factorName: 'Fuerza de Ataque Local (xG λ)', impactValue: fAttack, description: `Ratio ofensivo (${xg.homeAttackStrength}x vs media) aporta ${fAttack >= 0 ? '+' : ''}${fAttack}%`, type: fAttack >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Concesión Defensiva Rival', impactValue: fDefWeakness, description: `Defensa rival encaja (${xg.awayDefensiveWeakness}x vs media) modifica en ${fDefWeakness >= 0 ? '+' : ''}${fDefWeakness}%`, type: fDefWeakness >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Diferencial xG Esperado', impactValue: fXgDiff, description: `Balance de goles esperados (λ ${xg.lambdaHome} vs μ ${xg.muAway}) aporta ${fXgDiff >= 0 ? '+' : ''}${fXgDiff}%`, type: fXgDiff >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Forma Reciente (PPG)', impactValue: fForm, description: `Diferencial de puntos (${homePerf.pointsPerMatch5} vs ${awayPerf.pointsPerMatch5} PPG) aporta ${fForm >= 0 ? '+' : ''}${fForm}%`, type: fForm >= 0 ? 'POSITIVE' : 'NEGATIVE' }
       );
+    } else if (nameLower.includes('victoria directa') && nameLower.includes(away.name.toLowerCase())) {
+      baseProbability = 30;
 
-      if (fStandings !== 0) {
-        contributions.push({ factorName: 'Posición en Tabla', impactValue: fStandings, description: `Brecha en clasificación (#${home.position || '?'} vs #${away.position || '?'}) suma ${fStandings >= 0 ? '+' : ''}${fStandings}%`, type: fStandings >= 0 ? 'POSITIVE' : 'NEGATIVE' });
-      }
-      if (fH2H !== 0) {
-        contributions.push({ factorName: 'Histórico H2H', impactValue: fH2H, description: `Balance H2H (${h2h.homeWins}V-${h2h.draws}E-${h2h.awayWins}D) aporta ${fH2H >= 0 ? '+' : ''}${fH2H}%`, type: fH2H >= 0 ? 'POSITIVE' : 'NEGATIVE' });
-      }
+      const fHomeAdvRisk = -homeAdvantageImpact;
+      const fAttack = Math.min(15, Math.max(-15, Math.round((xg.awayAttackStrength - 1.0) * 12)));
+      const fDefWeakness = Math.min(12, Math.max(-12, Math.round((xg.homeDefensiveWeakness - 1.0) * 10)));
+      const fXgDiff = Math.min(15, Math.max(-15, Math.round((-xgDiff) * 10)));
+      const fForm = Math.min(10, Math.max(-10, Math.round((-formPpmDiff) * 4.5)));
 
-      const sumContrib = contributions.reduce((acc, c) => acc + c.impactValue, 0);
-      finalProb = Math.min(92, Math.max(15, baseProbability + sumContrib));
+      contributions.push(
+        { factorName: 'Desventaja de Visitante', impactValue: fHomeAdvRisk, description: `Factor campo rival resta -${homeAdvantageImpact}%`, type: 'NEGATIVE' },
+        { factorName: 'Fuerza de Ataque Visitante (xG μ)', impactValue: fAttack, description: `Ratio ofensivo visitante (${xg.awayAttackStrength}x) aporta ${fAttack >= 0 ? '+' : ''}${fAttack}%`, type: fAttack >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Vulnerabilidad Defensiva Local', impactValue: fDefWeakness, description: `Defensa local encaja (${xg.homeDefensiveWeakness}x) aporta ${fDefWeakness >= 0 ? '+' : ''}${fDefWeakness}%`, type: fDefWeakness >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Diferencial xG Esperado', impactValue: fXgDiff, description: `Balance xG visitante (μ ${xg.muAway} vs λ ${xg.lambdaHome}) aporta ${fXgDiff >= 0 ? '+' : ''}${fXgDiff}%`, type: fXgDiff >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Forma Reciente Visitante', impactValue: fForm, description: `Rendimiento de puntos (${awayPerf.pointsPerMatch5} PPG) aporta ${fForm >= 0 ? '+' : ''}${fForm}%`, type: fForm >= 0 ? 'POSITIVE' : 'NEGATIVE' }
+      );
+    } else if (nameLower.includes('empate') || nameLower.includes('empate directo')) {
+      baseProbability = 26;
+
+      const parityXg = Math.min(12, Math.max(-10, Math.round((0.8 - Math.abs(xgDiff)) * 10)));
+      const fLowGoals = Math.min(8, Math.max(-8, Math.round((2.5 - totalXg) * 6)));
+
+      contributions.push(
+        { factorName: 'Paridad xG Esperada', impactValue: parityXg, description: `Proximidad de expectativas (|λ-μ| = ${Math.abs(xgDiff).toFixed(2)}) aporta ${parityXg >= 0 ? '+' : ''}${parityXg}%`, type: parityXg >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Proyección de Goles Bajos', impactValue: fLowGoals, description: `Expectativa total de goles (${totalXg.toFixed(2)}) impacta en ${fLowGoals >= 0 ? '+' : ''}${fLowGoals}%`, type: fLowGoals >= 0 ? 'POSITIVE' : 'NEGATIVE' }
+      );
     } else if (nameLower.includes('over 1.5')) {
       baseProbability = 70;
-      const combinedXg = parseFloat((home.xGFor + away.xGFor).toFixed(2));
-      const fXg = Math.min(12, Math.max(-12, Math.round((combinedXg - 2.5) * 10)));
-      const fHomeScoring = Math.min(6, Math.max(-6, Math.round(((100 - home.failedToScoreRate) - 75) * 0.2)));
-      const fAwayScoring = Math.min(6, Math.max(-6, Math.round(((100 - away.failedToScoreRate) - 75) * 0.2)));
-      const fH2HGoals = h2h.totalPlayed > 0 ? Math.min(5, Math.max(-5, Math.round((h2h.avgTotalGoals - 2.2) * 4))) : 0;
+
+      const fTotalXg = Math.min(15, Math.max(-15, Math.round((totalXg - 2.5) * 10)));
+      const fHomeScoring = Math.min(8, Math.max(-8, Math.round((xg.homeAttackStrength - 1.0) * 8)));
+      const fAwayScoring = Math.min(8, Math.max(-8, Math.round((xg.awayAttackStrength - 1.0) * 8)));
 
       contributions.push(
-        { factorName: 'Producción Conjunta xG', impactValue: fXg, description: `Volumen ofensivo combinado de ${combinedXg} xG aporta ${fXg >= 0 ? '+' : ''}${fXg}%`, type: fXg >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Frecuencia Anotadora Local', impactValue: fHomeScoring, description: `${home.name} anota en ${100 - home.failedToScoreRate}% de sus partidos (${fHomeScoring >= 0 ? '+' : ''}${fHomeScoring}%)`, type: fHomeScoring >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Frecuencia Anotadora Visitante', impactValue: fAwayScoring, description: `${away.name} anota en ${100 - away.failedToScoreRate}% de sus partidos (${fAwayScoring >= 0 ? '+' : ''}${fAwayScoring}%)`, type: fAwayScoring >= 0 ? 'POSITIVE' : 'NEGATIVE' }
+        { factorName: 'Expectativa Total Goles (λ+μ)', impactValue: fTotalXg, description: `xG acumulado de ${totalXg.toFixed(2)} goles aporta ${fTotalXg >= 0 ? '+' : ''}${fTotalXg}%`, type: fTotalXg >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Ataque Local (xG λ)', impactValue: fHomeScoring, description: `Producción local esperada λ=${xg.lambdaHome} aporta ${fHomeScoring >= 0 ? '+' : ''}${fHomeScoring}%`, type: fHomeScoring >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Ataque Visitante (xG μ)', impactValue: fAwayScoring, description: `Producción visitante esperada μ=${xg.muAway} aporta ${fAwayScoring >= 0 ? '+' : ''}${fAwayScoring}%`, type: fAwayScoring >= 0 ? 'POSITIVE' : 'NEGATIVE' }
       );
-      if (fH2HGoals !== 0) {
-        contributions.push({ factorName: 'Promedio Goles H2H', impactValue: fH2HGoals, description: `Goles en H2H previos (${h2h.avgTotalGoals} goles/pj) aporta ${fH2HGoals >= 0 ? '+' : ''}${fH2HGoals}%`, type: fH2HGoals >= 0 ? 'POSITIVE' : 'NEGATIVE' });
-      }
-
-      const sumContrib = contributions.reduce((acc, c) => acc + c.impactValue, 0);
-      finalProb = Math.min(97, Math.max(50, baseProbability + sumContrib));
     } else if (nameLower.includes('over 2.5')) {
       baseProbability = 50;
-      const combinedXg = parseFloat((home.xGFor + away.xGFor).toFixed(2));
-      const fXg = Math.min(15, Math.max(-15, Math.round((combinedXg - 2.6) * 12)));
-      const fFormGoals = Math.min(10, Math.max(-10, Math.round((homePerf.avgGoalsScored5 + awayPerf.avgGoalsScored5 - 2.8) * 6)));
-      const fH2HGoals = h2h.totalPlayed > 0 ? Math.min(8, Math.max(-8, Math.round((h2h.avgTotalGoals - 2.5) * 5))) : 0;
+
+      const fTotalXg = Math.min(18, Math.max(-18, Math.round((totalXg - 2.6) * 12)));
+      const fAttackSum = Math.min(10, Math.max(-10, Math.round((xg.homeAttackStrength + xg.awayAttackStrength - 2.0) * 8)));
 
       contributions.push(
-        { factorName: 'Volumen xG Esperado', impactValue: fXg, description: `xG acumulado de ${combinedXg} goles suma ${fXg >= 0 ? '+' : ''}${fXg}%`, type: fXg >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Promedio Goles Recientes', impactValue: fFormGoals, description: `Promedio de ${(homePerf.avgGoalsScored5 + awayPerf.avgGoalsScored5).toFixed(2)} goles anotados recientemente aporta ${fFormGoals >= 0 ? '+' : ''}${fFormGoals}%`, type: fFormGoals >= 0 ? 'POSITIVE' : 'NEGATIVE' }
+        { factorName: 'Volumen Total xG (λ+μ)', impactValue: fTotalXg, description: `Volumen esperado de ${totalXg.toFixed(2)} goles aporta ${fTotalXg >= 0 ? '+' : ''}${fTotalXg}%`, type: fTotalXg >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Potencial Anotador Combinado', impactValue: fAttackSum, description: `Fuerza conjunta ofensiva (${(xg.homeAttackStrength + xg.awayAttackStrength).toFixed(2)}x) aporta ${fAttackSum >= 0 ? '+' : ''}${fAttackSum}%`, type: fAttackSum >= 0 ? 'POSITIVE' : 'NEGATIVE' }
       );
-      if (fH2HGoals !== 0) {
-        contributions.push({ factorName: 'Tendencia Goles H2H', impactValue: fH2HGoals, description: `Histórico de ${h2h.avgTotalGoals} goles/pj en H2H aporta ${fH2HGoals >= 0 ? '+' : ''}${fH2HGoals}%`, type: fH2HGoals >= 0 ? 'POSITIVE' : 'NEGATIVE' });
-      }
+    } else if (nameLower.includes('under 2.5')) {
+      baseProbability = 50;
 
-      const sumContrib = contributions.reduce((acc, c) => acc + c.impactValue, 0);
-      finalProb = Math.min(90, Math.max(25, baseProbability + sumContrib));
+      const fLowTotalXg = Math.min(18, Math.max(-18, Math.round((2.6 - totalXg) * 12)));
+      const fDefSolidity = Math.min(10, Math.max(-10, Math.round((2.0 - xg.homeDefensiveWeakness - xg.awayDefensiveWeakness) * 8)));
+
+      contributions.push(
+        { factorName: 'Proyección Reducida de Goles', impactValue: fLowTotalXg, description: `Expectativa contenida de ${totalXg.toFixed(2)} xG aporta ${fLowTotalXg >= 0 ? '+' : ''}${fLowTotalXg}%`, type: fLowTotalXg >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Solidez Defensiva Global', impactValue: fDefSolidity, description: `Freno defensivo global aporta ${fDefSolidity >= 0 ? '+' : ''}${fDefSolidity}%`, type: fDefSolidity >= 0 ? 'POSITIVE' : 'NEGATIVE' }
+      );
     } else if (nameLower.includes('ambos equipos anotan') || nameLower.includes('btts')) {
       baseProbability = 52;
-      const fHomeAnotar = Math.min(10, Math.max(-10, Math.round((100 - home.failedToScoreRate - 70) * 0.3)));
-      const fAwayAnotar = Math.min(10, Math.max(-10, Math.round((100 - away.failedToScoreRate - 70) * 0.3)));
-      const fHomeConcede = Math.min(8, Math.max(-8, Math.round((100 - home.cleanSheetRate - 60) * 0.2)));
-      const fAwayConcede = Math.min(8, Math.max(-8, Math.round((100 - away.cleanSheetRate - 60) * 0.2)));
+
+      const fHomeScoring = Math.min(12, Math.max(-12, Math.round((xg.lambdaHome - 1.0) * 10)));
+      const fAwayScoring = Math.min(12, Math.max(-12, Math.round((xg.muAway - 1.0) * 10)));
 
       contributions.push(
-        { factorName: 'Anotación Frecuente Local', impactValue: fHomeAnotar, description: `${home.name} anota en el ${100 - home.failedToScoreRate}% de sus choques (${fHomeAnotar >= 0 ? '+' : ''}${fHomeAnotar}%)`, type: fHomeAnotar >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Anotación Frecuente Visitante', impactValue: fAwayAnotar, description: `${away.name} anota en el ${100 - away.failedToScoreRate}% de sus choques (${fAwayAnotar >= 0 ? '+' : ''}${fAwayAnotar}%)`, type: fAwayAnotar >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Concesión Defensiva Local', impactValue: fHomeConcede, description: `${home.name} encaja en el ${100 - home.cleanSheetRate}% de sus partidos (${fHomeConcede >= 0 ? '+' : ''}${fHomeConcede}%)`, type: fHomeConcede >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Concesión Defensiva Visitante', impactValue: fAwayConcede, description: `${away.name} encaja en el ${100 - away.cleanSheetRate}% de sus partidos (${fAwayConcede >= 0 ? '+' : ''}${fAwayConcede}%)`, type: fAwayConcede >= 0 ? 'POSITIVE' : 'NEGATIVE' }
+        { factorName: 'Anotación Local (λ)', impactValue: fHomeScoring, description: `Producción local esperada (${xg.lambdaHome} xG) aporta ${fHomeScoring >= 0 ? '+' : ''}${fHomeScoring}%`, type: fHomeScoring >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Anotación Visitante (μ)', impactValue: fAwayScoring, description: `Producción visitante esperada (${xg.muAway} xG) aporta ${fAwayScoring >= 0 ? '+' : ''}${fAwayScoring}%`, type: fAwayScoring >= 0 ? 'POSITIVE' : 'NEGATIVE' }
       );
-
-      const sumContrib = contributions.reduce((acc, c) => acc + c.impactValue, 0);
-      finalProb = Math.min(90, Math.max(30, baseProbability + sumContrib));
     } else if (nameLower.includes('doble oportunidad') || nameLower.includes('1x')) {
-      baseProbability = 65;
-      const fHomeLosses = Math.min(10, Math.max(-10, Math.round((15 - home.losses) * 0.8)));
-      const fForm = Math.min(10, Math.max(-10, Math.round(homePerf.pointsPerMatch5 * 3)));
-      const fHomeAdv = 7;
+      baseProbability = 68;
+
+      const fHomeAdv = homeAdvantageImpact;
+      const fHomeNonLossProb = Math.min(14, Math.max(-14, Math.round(xgDiff * 8)));
 
       contributions.push(
-        { factorName: 'Baja Frecuencia de Derrota Local', impactValue: fHomeLosses, description: `${home.name} solo registra ${home.losses} derrotas en toda la temporada (+${fHomeLosses}%)`, type: fHomeLosses >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Racha Reciente de Puntos', impactValue: fForm, description: `Promedio de ${homePerf.pointsPerMatch5} PPG recientes (+${fForm}%)`, type: fForm >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Ventaja de Localía', impactValue: fHomeAdv, description: `Factor campo positivo (+${fHomeAdv}%)`, type: 'POSITIVE' }
+        { factorName: 'Ventaja de Localía', impactValue: fHomeAdv, description: `Factor campo positivo (+${fHomeAdv}%)`, type: 'POSITIVE' },
+        { factorName: 'Diferencial xG Favor', impactValue: fHomeNonLossProb, description: `Dominio xG esperado (+${xgDiff.toFixed(2)}) aporta ${fHomeNonLossProb >= 0 ? '+' : ''}${fHomeNonLossProb}%`, type: fHomeNonLossProb >= 0 ? 'POSITIVE' : 'NEGATIVE' }
       );
-
-      const sumContrib = contributions.reduce((acc, c) => acc + c.impactValue, 0);
-      finalProb = Math.min(96, Math.max(55, baseProbability + sumContrib));
     } else if (nameLower.includes('apuesta sin empate') || nameLower.includes('dnb')) {
       baseProbability = 60;
-      const fForm = Math.min(10, Math.max(-10, Math.round((homePerf.pointsPerMatch5 - awayPerf.pointsPerMatch5) * 4)));
-      const fXgDiff = Math.min(8, Math.max(-8, Math.round((home.xGFor - away.xGFor) * 5)));
-      const fHomeAdv = 8;
+
+      const fHomeAdv = homeAdvantageImpact;
+      const fXgDominance = Math.min(15, Math.max(-15, Math.round(xgDiff * 10)));
 
       contributions.push(
-        { factorName: 'Diferencial de Forma Reciente', impactValue: fForm, description: `Puntos por partido (${homePerf.pointsPerMatch5} vs ${awayPerf.pointsPerMatch5}) aporta +${fForm}%`, type: fForm >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Diferencial de xG', impactValue: fXgDiff, description: `Superioridad en xG esperados (${home.xGFor} vs ${away.xGFor}) aporta +${fXgDiff}%`, type: fXgDiff >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Ventaja de Localía', impactValue: fHomeAdv, description: `Factor campo positivo (+${fHomeAdv}%)`, type: 'POSITIVE' }
+        { factorName: 'Ventaja de Localía', impactValue: fHomeAdv, description: `Factor campo para ${home.name} (+${fHomeAdv}%)`, type: 'POSITIVE' },
+        { factorName: 'Dominio xG Proyectado', impactValue: fXgDominance, description: `Superioridad xG (λ ${xg.lambdaHome} vs μ ${xg.muAway}) aporta ${fXgDominance >= 0 ? '+' : ''}${fXgDominance}%`, type: fXgDominance >= 0 ? 'POSITIVE' : 'NEGATIVE' }
       );
-
-      const sumContrib = contributions.reduce((acc, c) => acc + c.impactValue, 0);
-      finalProb = Math.min(94, Math.max(50, baseProbability + sumContrib));
     } else {
       baseProbability = 50;
-      const fForm = Math.min(10, Math.max(-10, Math.round((homePerf.winRate5 - awayPerf.winRate5) * 0.2)));
-      const fXg = Math.min(10, Math.max(-10, Math.round((home.xGFor - away.xGAgainst) * 4)));
-      const fHomeAdv = 6;
+
+      const fXgRatio = Math.min(12, Math.max(-12, Math.round(xgDiff * 8)));
+      const fForm = Math.min(8, Math.max(-8, Math.round(formPpmDiff * 4)));
 
       contributions.push(
-        { factorName: 'Diferencial de Forma', impactValue: fForm, description: `Forma reciente comparativa (${fForm >= 0 ? '+' : ''}${fForm}%)`, type: fForm >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Balance xG Netos', impactValue: fXg, description: `Superávit de goles esperados (${fXg >= 0 ? '+' : ''}${fXg}%)`, type: fXg >= 0 ? 'POSITIVE' : 'NEGATIVE' },
-        { factorName: 'Factor Campo', impactValue: fHomeAdv, description: `Ventaja de localía (+${fHomeAdv}%)`, type: 'POSITIVE' }
+        { factorName: 'Balance xG Proyectado', impactValue: fXgRatio, description: `Dominio xG (λ ${xg.lambdaHome} vs μ ${xg.muAway}) aporta ${fXgRatio >= 0 ? '+' : ''}${fXgRatio}%`, type: fXgRatio >= 0 ? 'POSITIVE' : 'NEGATIVE' },
+        { factorName: 'Forma Reciente Comparativa', impactValue: fForm, description: `Rendimiento reciente (${fForm >= 0 ? '+' : ''}${fForm}%)`, type: fForm >= 0 ? 'POSITIVE' : 'NEGATIVE' }
       );
-
-      const sumContrib = contributions.reduce((acc, c) => acc + c.impactValue, 0);
-      finalProb = Math.min(95, Math.max(20, baseProbability + sumContrib));
     }
+
+    if (dqiImpact !== 0) {
+      contributions.push({
+        factorName: 'Calidad de Datos (DQI)',
+        impactValue: dqiImpact,
+        description: `Índice DQI (${dqi.score}/100) ajusta certidumbre estadística en ${dqiImpact >= 0 ? '+' : ''}${dqiImpact}%`,
+        type: dqiImpact >= 0 ? 'POSITIVE' : 'NEGATIVE'
+      });
+    }
+
+    // Market Odds Movement & Implied Value Advantage Factor (when REAL_API)
+    const isRealOdds = match.odds?.origin === 'REAL_API' || match.odds?.origin === 'REAL_API_FACT';
+    if (isRealOdds) {
+      const fairOdds = modelProbability > 0 ? parseFloat((100 / modelProbability).toFixed(2)) : 2.0;
+      const oddsVal = match.odds.homeWin;
+      const edge = parseFloat(((oddsVal / fairOdds - 1) * 100).toFixed(1));
+      if (Math.abs(edge) >= 2.0) {
+        const edgeImpact = Math.min(5, Math.max(-5, Math.round(edge * 0.3)));
+        contributions.push({
+          factorName: 'Mercado de Cuotas & Movimiento Implícito',
+          impactValue: edgeImpact,
+          description: `Cuota real frente a cuota justa (@${fairOdds}) refleja ventaja de valor de ${edge}%`,
+          type: edgeImpact >= 0 ? 'POSITIVE' : 'NEGATIVE'
+        });
+      }
+    }
+
+    // ABSOLUTE UNIFICATION:
+    // finalProbability MUST be EXACTLY equal to modelProbability from ExpectedGoalsEngine
+    const finalProb = modelProbability;
 
     const samplePenalty = (home.played < 5 || away.played < 5) ? 15 : 0;
     const modelConfidence = Math.min(98, Math.max(35, Math.round(
-      0.55 * dqi.score +
-      0.25 * (100 - Math.abs(50 - finalProb) * 0.3) +
+      0.50 * dqi.score +
+      0.30 * (100 - Math.abs(50 - finalProb) * 0.3) +
       0.20 * (h2h.totalPlayed > 0 ? 90 : 60) -
       samplePenalty
     )));
 
-    const posContributions = contributions.filter(c => c.impactValue > 0);
-    const negContributions = contributions.filter(c => c.impactValue < 0);
+    const posContribs = contributions.filter(c => c.impactValue > 0);
+    const negContribs = contributions.filter(c => c.impactValue < 0);
+    const posSum = posContribs.reduce((a, b) => a + b.impactValue, 0);
+    const negSum = negContribs.reduce((a, b) => a + b.impactValue, 0);
 
-    const summaryText = `Probabilidad inicial de base (${baseProbability}%) ajustada por ${posContributions.length} factores positivos (+${posContributions.reduce((a, b) => a + b.impactValue, 0)}%) y ${negContributions.length} factores negativos (${negContributions.reduce((a, b) => a + b.impactValue, 0)}%). Probabilidad final calculada: ${finalProb}%.`;
+    const summaryText = `Modelo Bivariado de Poisson (λ Home=${xg.lambdaHome}, μ Away=${xg.muAway}) evalúa una probabilidad final de ${finalProb}%. Explicada por ${posContribs.length} factores favorables (+${posSum}%) y ${negContribs.length} factores de riesgo (${negSum}%).`;
 
     return {
       predictionProbability: finalProb,
@@ -648,7 +883,8 @@ export class QuantitativeValueEngine {
     match: MatchFixture,
     perf: MatchPerformanceAnalysis,
     dqi: DataQualityIndex,
-    marketTypeKey: string
+    marketTypeKey: string,
+    xgModel?: ExpectedGoalsModelResult
   ): MarketConfidence {
     const pDecimal = Math.min(0.98, Math.max(0.02, probability / 100));
     const probPercent = Math.round(pDecimal * 100);
@@ -657,7 +893,7 @@ export class QuantitativeValueEngine {
     const fairOdds = parseFloat((1 / pDecimal).toFixed(2));
 
     // Ensure valid bookmaker odds
-    const finalBookmakerOdds = Math.max(1.01, parseFloat(bookmakerOdds.toFixed(2)));
+    const finalBookmakerOdds = Math.max(1.01, parseFloat((bookmakerOdds ?? fairOdds ?? 2.0).toFixed(2)));
 
     // STRICT PHASE 1 VALIDATION:
     // EV calculation is strictly allowed ONLY if odds origin is REAL_API or REAL_API_FACT
@@ -730,7 +966,7 @@ export class QuantitativeValueEngine {
     else riskScoreLabel = 'EXTREME';
 
     let riskTier: MarketConfidence['riskTier'] = 'RIESGO_MEDIO';
-    if (riskScoreLabel === 'LOW') riskTier = 'ULTRA_SEGURO';
+    if (riskScoreLabel === 'LOW') riskTier = 'RIESGO_CONTROLADO';
     else if (riskScoreLabel === 'MEDIUM') riskTier = 'RIESGO_BAJO';
     else if (riskScoreLabel === 'HIGH') riskTier = 'RIESGO_MEDIO';
     else riskTier = 'RIESGO_ALTO';
@@ -762,14 +998,24 @@ export class QuantitativeValueEngine {
     }
 
     // STEP 9: Explainable AI Report
-    const xai = XaiFactorEngine.computeMarketXAI(category, marketName, match, perf, dqi, probPercent);
+    const xai = XaiFactorEngine.computeMarketXAI(category, marketName, match, perf, dqi, probPercent, xgModel);
     const metricOrigin: MarketConfidence['metricOrigin'] = isRealOdds ? 'REAL_API' : 'MODEL_ESTIMATION';
+
+    // Transparent Model Confidence Score (0-100)
+    const confidenceBreakdown = ModelConfidenceEngine.calculateConfidence(
+      match,
+      perf,
+      dqi,
+      probPercent,
+      finalBookmakerOdds,
+      isRealOdds
+    );
 
     return {
       id: `${match.id}_m_${marketTypeKey}`,
       category,
       marketName,
-      confidenceScore: probPercent,
+      confidenceScore: confidenceBreakdown.overallScore,
       predictionProbability: probPercent,
       odds: finalBookmakerOdds,
       fairOdds,
@@ -787,17 +1033,170 @@ export class QuantitativeValueEngine {
       aiRationale: recommendationText,
       metricOrigin,
       supportingStats: [
-        `Probabilidad Modelo: ${probPercent}% [ESTIMACIÓN MODELO]`,
+        `Probabilidad Modelo: ${probPercent}% [MOD. POISSON BIVARIADO]`,
         `Cuota Justa: @${fairOdds} [CÁLCULO MATEMÁTICO]`,
         `Cuota Casa: @${finalBookmakerOdds} [${isRealOdds ? 'REAL API (VERIFICADA)' : 'MODEL_PROJECTED (SIN REAL API)'}]`,
         `Valor Esperado (EV): ${isRealOdds ? `${expectedValue}%` : 'DESACTIVADO (REAL API REQUERIDA)'} [CÁLCULO EV]`,
-        `Kelly Sugerido: ${kellyStake} [CÁLCULO MATEMÁTICO]`
+        `Kelly Sugerido: ${kellyStake} [CÁLCULO MATEMÁTICO]`,
+        `Confianza Modelo: ${confidenceBreakdown.overallScore}/100 [TRANSPARENTE]`
       ],
-      modelConfidence: xai.modelConfidence,
+      modelConfidence: confidenceBreakdown.overallScore,
+      confidenceBreakdown,
       dataQualityScore: dqi.score,
       factorContributions: xai.contributions,
       xaiExplanation: xai.xaiExplanation,
       reliabilityWarnings: xai.reliabilityWarnings
+    };
+  }
+}
+
+/**
+ * TRANSPARENT MODEL CONFIDENCE SCORING ENGINE
+ * Computes a weighted, fully explainable confidence score (0-100) combining:
+ * 1. Data Quality Index (DQI) (25%)
+ * 2. Sample size reliability (20%)
+ * 3. Home/away statistical depth (15%)
+ * 4. Recent form stability (15%)
+ * 5. Model vs market alignment (15%)
+ * 6. Odds market reliability (10%)
+ */
+export class ModelConfidenceEngine {
+  public static calculateConfidence(
+    match: MatchFixture,
+    perf: MatchPerformanceAnalysis,
+    dqi: DataQualityIndex,
+    modelProbability: number,
+    bookmakerOdds: number,
+    isRealOdds: boolean
+  ): ModelConfidenceBreakdown {
+    // 1. Data Quality Index (25%)
+    const dqiWeight = 0.25;
+    const dqiScore = parseFloat(((dqi.score / 100) * 25).toFixed(1));
+    const dqiComp: ConfidenceComponent = {
+      score: dqiScore,
+      weight: dqiWeight,
+      maxScore: 25,
+      label: 'Índice de Calidad de Datos (DQI)',
+      explanation: `DQI del partido (${dqi.score}/100) aporta ${dqiScore} pts al nivel de confianza.`
+    };
+
+    // 2. Sample size reliability (20%)
+    const sampleSizeWeight = 0.20;
+    const homePlayed = match.homeTeam.played || 0;
+    const awayPlayed = match.awayTeam.played || 0;
+    const minPlayed = Math.min(homePlayed, awayPlayed);
+    let sampleScore = 0;
+    if (minPlayed >= 15) sampleScore = 20;
+    else if (minPlayed >= 10) sampleScore = 16;
+    else if (minPlayed >= 5) sampleScore = 12;
+    else if (minPlayed >= 3) sampleScore = 6;
+    else sampleScore = 2;
+
+    const sampleComp: ConfidenceComponent = {
+      score: sampleScore,
+      weight: sampleSizeWeight,
+      maxScore: 20,
+      label: 'Muestra Estadística de Partidos',
+      explanation: `Muestra de ${minPlayed} partidos por equipo aporta ${sampleScore}/20 pts.`
+    };
+
+    // 3. Home/away statistical depth (15%)
+    const homeAwayWeight = 0.15;
+    const hasHomeStats = match.homeTeam.homeGoalsFor != null && match.homeTeam.homeGoalsAgainst != null;
+    const hasAwayStats = match.awayTeam.awayGoalsFor != null && match.awayTeam.awayGoalsAgainst != null;
+    let homeAwayScore = 0;
+    if (hasHomeStats && hasAwayStats) homeAwayScore = 15;
+    else if (hasHomeStats || hasAwayStats) homeAwayScore = 8;
+    else homeAwayScore = 2;
+
+    const homeAwayComp: ConfidenceComponent = {
+      score: homeAwayScore,
+      weight: homeAwayWeight,
+      maxScore: 15,
+      label: 'Profundidad Estadística Local/Visitante',
+      explanation: hasHomeStats && hasAwayStats
+        ? 'Desglose estadístico local y visitante completo (+15 pts).'
+        : 'Desglose local/visitante parcial o de muestra genérica.'
+    };
+
+    // 4. Recent form stability (15%)
+    const formWeight = 0.15;
+    const homeFormLen = match.homeTeam.recentForm?.length || 0;
+    const awayFormLen = match.awayTeam.recentForm?.length || 0;
+    const minFormLen = Math.min(homeFormLen, awayFormLen);
+    let formScore = 0;
+    if (minFormLen >= 5) formScore = 15;
+    else if (minFormLen >= 3) formScore = 10;
+    else if (minFormLen >= 1) formScore = 5;
+
+    const formComp: ConfidenceComponent = {
+      score: formScore,
+      weight: formWeight,
+      maxScore: 15,
+      label: 'Estabilidad de Forma Reciente',
+      explanation: `Histórico de racha reciente de ${minFormLen} choques aporta ${formScore}/15 pts.`
+    };
+
+    // 5. Model vs market alignment (15%)
+    const alignmentWeight = 0.15;
+    const impliedMarketProb = bookmakerOdds > 1.0 ? (100 / bookmakerOdds) : 50;
+    const probDiff = Math.abs(modelProbability - impliedMarketProb);
+    let alignScore = 15;
+    if (probDiff <= 5) alignScore = 15;
+    else if (probDiff <= 12) alignScore = 12;
+    else if (probDiff <= 20) alignScore = 8;
+    else if (probDiff <= 30) alignScore = 4;
+    else alignScore = 1;
+
+    const alignComp: ConfidenceComponent = {
+      score: alignScore,
+      weight: alignmentWeight,
+      maxScore: 15,
+      label: 'Alineación Modelo vs Mercado',
+      explanation: `Divergencia entre modelo (${modelProbability}%) e implícita de cuota (${Math.round(impliedMarketProb)}%) es de ${probDiff.toFixed(1)}% (${alignScore}/15 pts).`
+    };
+
+    // 6. Odds market reliability (10%)
+    const oddsWeight = 0.10;
+    let oddsScore = 0;
+    if (isRealOdds && bookmakerOdds > 1.0) {
+      oddsScore = 10;
+    } else if (bookmakerOdds > 1.0) {
+      oddsScore = 4;
+    } else {
+      oddsScore = 0;
+    }
+
+    const oddsComp: ConfidenceComponent = {
+      score: oddsScore,
+      weight: oddsWeight,
+      maxScore: 10,
+      label: 'Fiabilidad de Cuotas del Mercado',
+      explanation: isRealOdds
+        ? 'Cuotas verificadas en tiempo real por API (+10 pts).'
+        : 'Cuotas proyectadas sintéticamente sin verificación de API (+4 pts).'
+    };
+
+    const overallScore = Math.min(100, Math.max(0, Math.round(
+      dqiScore + sampleScore + homeAwayScore + formScore + alignScore + oddsScore
+    )));
+
+    const formula = `Confianza = 0.25×DQI(${dqiScore}) + 0.20×Muestra(${sampleScore}) + 0.15×LocalVis(${homeAwayScore}) + 0.15×Forma(${formScore}) + 0.15×Alineación(${alignScore}) + 0.10×Cuotas(${oddsScore})`;
+
+    const explanationText = `Score de Confianza Transparente del Modelo: ${overallScore}/100. Desglose: DQI (${dqiScore}/25), Muestra (${sampleScore}/20), Local/Vis (${homeAwayScore}/15), Forma (${formScore}/15), Alineación (${alignScore}/15), Cuotas (${oddsScore}/10).`;
+
+    return {
+      overallScore,
+      formula,
+      components: {
+        dqi: dqiComp,
+        sampleSize: sampleComp,
+        homeAwayDepth: homeAwayComp,
+        formStability: formComp,
+        modelMarketAlignment: alignComp,
+        oddsReliability: oddsComp
+      },
+      explanationText
     };
   }
 }
@@ -830,18 +1229,13 @@ export class MarketEvaluationEngine {
 
     const dqi = DataQualityEngine.calculateDQI(match);
 
-    const combinedXG = parseFloat((home.xGFor + away.xGFor).toFixed(2));
-    const combinedAvgGoalsScored = parseFloat((homePerf.avgGoalsScored5 + awayPerf.avgGoalsScored5).toFixed(2));
+    // Calculate Bivariate Poisson & Expected Goals (λ Home, μ Away) probabilities
+    const xgModel = ExpectedGoalsEngine.calculate(match, effectivePerf);
+    const probs = xgModel.probabilities;
 
-    // Base probabilities derived from statistical confidence formula
-    const rawHomeWinProb = Math.min(85, Math.max(15, Math.round(
-      (1 / match.odds.homeWin) * 85 + 
-      (homePerf.pointsPerMatch5 - awayPerf.pointsPerMatch5) * 6 + 
-      ((away.position && home.position) ? (away.position - home.position) * 1.5 : 0)
-    )));
-
-    const rawDrawProb = Math.min(38, Math.max(15, Math.round((1 / match.odds.draw) * 88)));
-    const rawAwayWinProb = Math.min(80, Math.max(10, 100 - rawHomeWinProb - rawDrawProb));
+    const rawHomeWinProb = probs.homeWin;
+    const rawDrawProb = probs.draw;
+    const rawAwayWinProb = probs.awayWin;
 
     // 1. HOME WIN
     const marketHomeWin = QuantitativeValueEngine.evaluateMarketValue(
@@ -852,7 +1246,8 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'home_win'
+      'home_win',
+      xgModel
     );
 
     // 2. DRAW
@@ -864,7 +1259,8 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'draw'
+      'draw',
+      xgModel
     );
 
     // 3. AWAY WIN
@@ -876,15 +1272,12 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'away_win'
+      'away_win',
+      xgModel
     );
 
     // 4. OVER 1.5 GOALS
-    const over15Prob = Math.min(96, Math.max(70, Math.round(
-      (combinedXG >= 3.0 ? 92 : combinedXG >= 2.4 ? 86 : 78) +
-      (100 - home.failedToScoreRate > 85 ? 4 : 0) +
-      (100 - away.failedToScoreRate > 80 ? 4 : 0)
-    )));
+    const over15Prob = probs.over15;
     const over15Odds = match.odds.over15 || parseFloat((1.18 + (100 - over15Prob) * 0.005).toFixed(2));
     const marketOver15 = QuantitativeValueEngine.evaluateMarketValue(
       'GOLES',
@@ -894,15 +1287,12 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'over15'
+      'over15',
+      xgModel
     );
 
     // 5. OVER 2.5 GOALS
-    const over25Prob = Math.min(90, Math.max(45, Math.round(
-      (combinedXG >= 3.2 ? 80 : combinedXG >= 2.7 ? 72 : 60) +
-      (combinedAvgGoalsScored >= 3.5 ? 8 : 0) +
-      (h2h.avgTotalGoals >= 3.0 ? 5 : 0)
-    )));
+    const over25Prob = probs.over25;
     const marketOver25 = QuantitativeValueEngine.evaluateMarketValue(
       'GOLES',
       'Over 2.5 Goles Totales',
@@ -911,11 +1301,12 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'over25'
+      'over25',
+      xgModel
     );
 
     // 6. UNDER 2.5 GOALS
-    const under25Prob = Math.min(85, Math.max(10, 100 - over25Prob));
+    const under25Prob = probs.under25;
     const marketUnder25 = QuantitativeValueEngine.evaluateMarketValue(
       'GOLES',
       'Under 2.5 Goles Totales',
@@ -924,15 +1315,12 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'under25'
+      'under25',
+      xgModel
     );
 
     // 7. BOTH TEAMS TO SCORE (BTTS SÍ)
-    const bttsProb = Math.min(88, Math.max(45, Math.round(
-      ((100 - home.failedToScoreRate) + (100 - away.failedToScoreRate)) / 2 -
-      ((home.cleanSheetRate + away.cleanSheetRate) / 4) +
-      (h2h.bttsRate >= 60 ? 6 : 0)
-    )));
+    const bttsProb = probs.bttsYes;
     const marketBtts = QuantitativeValueEngine.evaluateMarketValue(
       'AMBOS_MARCAN',
       'Ambos Equipos Anotan (BTTS Sí)',
@@ -941,7 +1329,8 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'btts_yes'
+      'btts_yes',
+      xgModel
     );
 
     // 8. CORNERS OVER 8.5
@@ -956,7 +1345,8 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'corners_over85'
+      'corners_over85',
+      xgModel
     );
 
     // 9. CARDS OVER 3.5
@@ -971,7 +1361,8 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'cards_over35'
+      'cards_over35',
+      xgModel
     );
 
     // 10. ASIAN HANDICAP LOCAL (-0.5)
@@ -985,11 +1376,12 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'asian_handicap_home'
+      'asian_handicap_home',
+      xgModel
     );
 
     // 11. DOUBLE CHANCE (1X)
-    const dcProb = Math.min(95, Math.max(65, Math.round(rawHomeWinProb + (rawDrawProb * 0.85))));
+    const dcProb = probs.dc1X;
     const dcOdds = parseFloat((1 / ((1 / match.odds.homeWin) + (1 / match.odds.draw))).toFixed(2));
     const marketDoubleChance = QuantitativeValueEngine.evaluateMarketValue(
       'RESULTADO',
@@ -999,11 +1391,12 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'dc_1x'
+      'dc_1x',
+      xgModel
     );
 
     // 12. DRAW NO BET (DNB LOCAL)
-    const dnbProb = Math.min(92, Math.max(60, Math.round((rawHomeWinProb / (rawHomeWinProb + rawAwayWinProb)) * 100)));
+    const dnbProb = probs.dnbHome;
     const dnbOdds = match.odds.dnbHome || parseFloat((match.odds.homeWin * (1 - 1 / match.odds.draw)).toFixed(2));
     const marketDrawNoBet = QuantitativeValueEngine.evaluateMarketValue(
       'RESULTADO',
@@ -1013,7 +1406,8 @@ export class MarketEvaluationEngine {
       match,
       effectivePerf,
       dqi,
-      'dnb_home'
+      'dnb_home',
+      xgModel
     );
 
     const markets: MarketConfidence[] = [
@@ -1042,10 +1436,11 @@ export class MarketEvaluationEngine {
     const perfAnalysis = StatisticalConfidenceEngine.calculateMatchPerformance(match);
     const dqi = DataQualityEngine.calculateDQI(match);
     const rankedMarkets = MarketEvaluationEngine.evaluateAllMarkets(match, perfAnalysis);
+    const xgModel = ExpectedGoalsEngine.calculate(match, perfAnalysis);
 
-    const homeWinProb = Math.min(85, Math.max(25, Math.round((1 / match.odds.homeWin) * 85)));
-    const drawProb = Math.min(38, Math.max(15, Math.round((1 / match.odds.draw) * 88)));
-    const awayWinProb = Math.min(75, Math.max(10, 100 - homeWinProb - drawProb));
+    const homeWinProb = xgModel.probabilities.homeWin;
+    const drawProb = xgModel.probabilities.draw;
+    const awayWinProb = xgModel.probabilities.awayWin;
 
     // Filter positive EV markets
     const positiveEVMarkets = rankedMarkets.filter(m => m.isPositiveEV);
@@ -1056,9 +1451,16 @@ export class MarketEvaluationEngine {
     if (match.homeTeam.played < 5) reliabilityWarnings.push('Tamaño de muestra estadística reducido (< 5 partidos jugados).');
     if (perfAnalysis.h2hSummary.totalPlayed === 0) reliabilityWarnings.push('Sin datos históricos directos H2H en la temporada actual.');
 
-    const overallModelConfidence = Math.min(98, Math.max(40, Math.round(
-      0.6 * dqi.score + 0.4 * (topOpportunity ? topOpportunity.modelConfidence || 80 : 80)
-    )));
+    const confidenceBreakdown = topOpportunity?.confidenceBreakdown || ModelConfidenceEngine.calculateConfidence(
+      match,
+      perfAnalysis,
+      dqi,
+      homeWinProb,
+      match.odds?.homeWin || 2.0,
+      match.odds?.origin === 'REAL_API' || match.odds?.origin === 'REAL_API_FACT'
+    );
+
+    const overallModelConfidence = confidenceBreakdown.overallScore;
 
     // ModuBet Score & Why Not Bet
     const moduBetScore = ModuBetScoreEngine.calculateModuBetScore(
@@ -1069,7 +1471,7 @@ export class MarketEvaluationEngine {
       match
     );
 
-    const whyNotBet = WhyNotBetEngine.evaluate(topOpportunity, dqi, conservativeThreshold);
+    const whyNotBet = WhyNotBetEngine.evaluate(topOpportunity, dqi, conservativeThreshold, match.oddsMovement);
 
     let verdictText = '';
     if (whyNotBet.isBetRecommended && positiveEVMarkets.length > 0) {
@@ -1135,6 +1537,7 @@ export class MarketEvaluationEngine {
       dataIntegrityAudit: DataIntegrityAuditor.auditMatch(match, perfAnalysis),
       dqi,
       overallModelConfidence,
+      confidenceBreakdown,
       overallDataQuality: dqi.score,
       moduBetScore,
       whyNotBet,
@@ -1194,7 +1597,7 @@ export class ModuBetScoreEngine {
     // 7. Risk Profile (10%)
     let riskPts = 10;
     if (topOpportunity) {
-      if (topOpportunity.riskTier === 'ULTRA_SEGURO') riskPts = 10;
+      if (topOpportunity.riskTier === 'RIESGO_CONTROLADO' || topOpportunity.riskTier === 'ULTRA_SEGURO') riskPts = 10;
       else if (topOpportunity.riskTier === 'RIESGO_BAJO') riskPts = 8;
       else if (topOpportunity.riskTier === 'RIESGO_MEDIO') riskPts = 5;
       else riskPts = 3;
@@ -1258,73 +1661,134 @@ export class WhyNotBetEngine {
   public static evaluate(
     topOpportunity: MarketConfidence | null,
     dqi: DataQualityIndex,
-    conservativeThreshold: number
+    conservativeThreshold: number,
+    oddsMovement?: OddsMovementAnalysis
   ): WhyNotBetExplanation {
     const detailedReasons: string[] = [];
 
     if (!topOpportunity) {
       return {
         isBetRecommended: false,
-        primaryReason: 'No se identificaron mercados con suficiente margen de ventaja matemática.',
-        detailedReasons: ['Mercados evaluados sin cuotas o muestra estocástica insuficiente.'],
-        educationalAdvice: 'En gestión profesional de banca (Bankroll Management), la falta de datos suficientes implica no apostar.'
+        primaryReason: 'No se identificaron mercados con suficiente margen de ventaja matemática o muestra estocástica.',
+        detailedReasons: ['Sin mercados evaluables con cuotas reales o datos suficientes.'],
+        educationalAdvice: 'En gestión profesional de banca (Bankroll Management), la falta de datos suficientes implica la abstención total.',
+        rejectionBreakdown: {
+          hasNegativeEV: true,
+          isLowConfidence: true,
+          isPoorDataQuality: dqi.score < 60,
+          hasExcessiveMarketUncertainty: true,
+          hasMissingInformation: dqi.missingMetrics.length > 0,
+          missingDetails: dqi.missingMetrics,
+          evDetails: 'Sin mercados de valor identificados',
+          confidenceDetails: 'Score de confianza indeterminado por falta de muestra',
+          dataQualityDetails: `DQI: ${dqi.score}/100`,
+          marketUncertaintyDetails: 'Sin cotizaciones disponibles'
+        }
       };
     }
 
     const isRealOdds = topOpportunity.metricOrigin === 'REAL_API';
-    if (!isRealOdds) {
-      return {
-        isBetRecommended: false,
-        primaryReason: 'Criterio de Cuotas Reales No Cumplido: Real odds unavailable (Cuotas reales no disponibles).',
-        detailedReasons: [
-          'Las cuotas utilizadas provienen de proyecciones sintéticas (MODEL_PROJECTED) o valores por defecto, no de un feed real de casas de apuestas (The Odds API / API-Football).',
-          'ModuBet IA prohíbe estrictamente recomendar apuestas cuando no existen cuotas de REAL_API para proteger la banca.'
-        ],
-        educationalAdvice: 'Para habilitar las señales de apuesta y el cálculo de +EV, configura una API Key de The Odds API o API-Football.'
-      };
-    }
-
+    const confidenceScore = topOpportunity.confidenceBreakdown?.overallScore ?? topOpportunity.confidenceScore;
     const isEvPositive = topOpportunity.isPositiveEV && topOpportunity.expectedValue > 0;
-    const passesConfidence = topOpportunity.confidenceScore >= conservativeThreshold;
-    const isRecommended = isEvPositive && passesConfidence && topOpportunity.valueClassification !== 'AVOID';
+    const passesConfidence = confidenceScore >= conservativeThreshold;
+    const isRecommended = isRealOdds && isEvPositive && passesConfidence && topOpportunity.valueClassification !== 'AVOID';
 
     if (isRecommended) {
+      const posFactors = topOpportunity.factorContributions
+        ?.filter(f => f.impactValue > 0)
+        .map(f => `${f.factorName}: ${f.description}`) || topOpportunity.supportingStats;
+
+      const mainSupporting = posFactors.length > 0 ? posFactors : [
+        `Valor Esperado Positivo (+${topOpportunity.expectedValue.toFixed(1)}% EV)`,
+        `Confianza del modelo (${confidenceScore}%) supera umbral de conservación (${conservativeThreshold}%)`
+      ];
+
+      const negFactors = topOpportunity.factorContributions
+        ?.filter(f => f.impactValue < 0)
+        .map(f => `${f.factorName}: ${f.description}`) || topOpportunity.reliabilityWarnings || [];
+
+      const mainRisks = negFactors.length > 0 ? negFactors : [
+        'Volatilidad estándar del mercado de apuestas deportivas',
+        'Imprevistos fuera de modelo (lesiones de último minuto, decisiones arbitrales)'
+      ];
+
       return {
         isBetRecommended: true,
-        primaryReason: 'Oportunidad Recomendada: Presenta Valor Esperado Positivo (+EV) y supera el umbral de confianza.',
+        primaryReason: `Oportunidad Aprobada [+${topOpportunity.expectedValue.toFixed(1)}% EV | Confianza: ${confidenceScore}%]: ${topOpportunity.marketName} cumple los filtros cuantitativos de ModuBet IA.`,
         detailedReasons: [
-          `Valor Esperado positivo: +${topOpportunity.expectedValue.toFixed(1)}% EV`,
-          `Nivel de confianza de modelo (${topOpportunity.confidenceScore}%) supera el umbral del filtro (${conservativeThreshold}%)`
+          `Valor Esperado confirmado por REAL_API: +${topOpportunity.expectedValue.toFixed(1)}% EV`,
+          `Nivel de confianza transparente (${confidenceScore}%) sobrepasa el filtro configurado (${conservativeThreshold}%)`,
+          `Cuota de la casa (@${topOpportunity.odds.toFixed(2)}) ofrece margen sobre la cuota justa de modelo (@${topOpportunity.fairOdds.toFixed(2)})`
         ],
-        educationalAdvice: `Gestionar posición según el stake del Criterio de Kelly (${topOpportunity.kellyStake}).`
+        educationalAdvice: `Gestión estricta de banca: aplicar Criterio de Kelly fraccionado del ${topOpportunity.kellyStake} (máximo 3% del Bankroll).`,
+        opportunitySummary: {
+          marketName: topOpportunity.marketName,
+          confidenceScore,
+          modelProbability: topOpportunity.predictionProbability,
+          fairOdds: topOpportunity.fairOdds,
+          bookmakerOdds: topOpportunity.odds,
+          expectedValue: topOpportunity.expectedValue,
+          kellyRecommendation: topOpportunity.kellyStake,
+          mainSupportingFactors: mainSupporting,
+          mainRisks
+        }
       };
     }
 
-    if (!isEvPositive) {
-      detailedReasons.push(`Valor Esperado Negativo o Insuficiente (+${topOpportunity.expectedValue.toFixed(1)}% EV). La cuota de la casa (@${topOpportunity.odds.toFixed(2)}) es menor que la cuota justa calculada (@${topOpportunity.fairOdds.toFixed(2)}).`);
+    // REJECTED CASE
+    const hasNegativeEV = !isEvPositive;
+    const isLowConfidence = !passesConfidence;
+    const isPoorDataQuality = dqi.score < 60 || dqi.ratingLabel === 'LIMITADO' || dqi.ratingLabel === 'CRÍTICO';
+    const impliedProb = topOpportunity.odds > 1.0 ? (100 / topOpportunity.odds) : 50;
+    const div = Math.abs(topOpportunity.predictionProbability - impliedProb);
+    const hasExcessiveMarketUncertainty = !isRealOdds || div > 20 || (oddsMovement?.movementType === 'LARGE_DRIFT');
+    const hasMissingInformation = dqi.missingMetrics.length > 0;
+
+    let evDetails = `EV: +${topOpportunity.expectedValue.toFixed(1)}% (Cuota Casa: @${topOpportunity.odds.toFixed(2)} vs Cuota Justa: @${topOpportunity.fairOdds.toFixed(2)})`;
+    if (!isRealOdds) {
+      evDetails = `Cálculo de EV desactivado: requiere cuotas reales verificadas vía REAL_API (Origen actual: ${topOpportunity.metricOrigin}).`;
+      detailedReasons.push('Falta verificación de cuotas reales (REAL_API). No se emiten señales sobre cuotas simuladas o proyectadas.');
+    } else if (!isEvPositive) {
+      evDetails = `Valor Esperado negativo o nulo (${topOpportunity.expectedValue.toFixed(1)}% EV). La cuota de la casa (@${topOpportunity.odds.toFixed(2)}) está por debajo o igual a la cuota justa de modelo (@${topOpportunity.fairOdds.toFixed(2)}).`;
+      detailedReasons.push(evDetails);
     }
 
-    if (!passesConfidence) {
-      detailedReasons.push(`Confianza del modelo (${topOpportunity.confidenceScore}%) inferior al umbral de riesgo deseado (${conservativeThreshold}%).`);
+    let confidenceDetails = `Confianza del modelo: ${confidenceScore}% (Umbral requerido: ${conservativeThreshold}%).`;
+    if (isLowConfidence) {
+      detailedReasons.push(`Score de confianza insuficiente (${confidenceScore}% vs ${conservativeThreshold}% mínimo requerido).`);
     }
 
-    if (dqi.score < 60) {
-      detailedReasons.push(`Baja calidad de datos (DQI: ${dqi.score}/100). Faltan métricas esenciales (${dqi.missingMetrics.slice(0, 2).join(', ')}).`);
+    let dataQualityDetails = `Calidad de datos DQI: ${dqi.score}/100 (${dqi.ratingLabel}).`;
+    if (isPoorDataQuality) {
+      detailedReasons.push(`Incertidumbre en muestra de datos (DQI: ${dqi.score}/100). Faltan elementos críticos de evaluación.`);
     }
 
-    if (topOpportunity.odds < 1.30) {
-      detailedReasons.push(`Cuota demasiado baja (@${topOpportunity.odds.toFixed(2)}). El margen del bookmaker erosiona la rentabilidad a largo plazo.`);
+    let marketUncertaintyDetails = `Origen de cuotas: ${topOpportunity.metricOrigin}. Divergencia modelo-mercado: ${div.toFixed(1)}%.`;
+    if (hasExcessiveMarketUncertainty) {
+      detailedReasons.push(`Incertidumbre en mercado o discrepancia entre modelo (${topOpportunity.predictionProbability}%) y mercado (${Math.round(impliedProb)}%).`);
     }
 
     const primaryReason = detailedReasons.length > 0 
       ? detailedReasons[0] 
-      : 'Riesgo elevado o margen negativo en todos los mercados evaluados.';
+      : 'El mercado evaluado no satisface simultáneamente los criterios de ventaja de valor (+EV) y nivel de confianza.';
 
     return {
       isBetRecommended: false,
       primaryReason,
       detailedReasons,
-      educationalAdvice: 'El principio cardinal de ModuBet IA es proteger el capital: Un apostador cuantitativo pasa en la gran mayoría de partidos y sólo actúa cuando la matemática ofrece un EV positivo comprobable.'
+      educationalAdvice: 'El principio cardinal de ModuBet IA es proteger la banca: un apostador cuantitativo se abstiene en la inmensa mayoría de partidos y actúa únicamente cuando existe una ventaja matemática demostrable y cuotas verificadas.',
+      rejectionBreakdown: {
+        hasNegativeEV,
+        isLowConfidence,
+        isPoorDataQuality,
+        hasExcessiveMarketUncertainty,
+        hasMissingInformation,
+        missingDetails: dqi.missingMetrics,
+        evDetails,
+        confidenceDetails,
+        dataQualityDetails,
+        marketUncertaintyDetails
+      }
     };
   }
 }

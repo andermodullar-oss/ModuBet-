@@ -249,12 +249,22 @@ export const ScannerModule: React.FC<ScannerModuleProps> = ({
 
                     <div className="flex items-center space-x-2">
                       <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border uppercase ${
-                        match.dataOrigin === 'REAL_API'
-                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                          : 'bg-slate-800 text-slate-400 border-slate-700/50'
+                        match.dataOrigin === 'REAL_API' || match.odds.origin === 'REAL_API'
+                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                          : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
                       }`}>
-                        {match.dataOrigin === 'REAL_API' ? 'REAL API' : 'SIMULADO'}
+                        {match.dataOrigin === 'REAL_API' || match.odds.origin === 'REAL_API' ? 'REAL API' : 'SIMULADO'}
                       </span>
+                      {match.dataOrigin === 'REAL_API' || match.odds.origin === 'REAL_API' ? (
+                        <span className="text-[9.5px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full flex items-center space-x-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                          <span>Evaluable +EV</span>
+                        </span>
+                      ) : (
+                        <span className="text-[9.5px] font-bold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full">
+                          Modo Demo
+                        </span>
+                      )}
                       {isHighGoalRatio && (
                         <span className="flex items-center space-x-1 text-[10px] font-bold uppercase bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full">
                           <Flame className="w-3 h-3 text-amber-400" />
