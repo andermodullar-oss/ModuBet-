@@ -5,6 +5,7 @@ import { createServer as createViteServer } from 'vite';
 import { MatchFixture, League, AIAnalysisReport, SystemSettings, HistoryItem, AccuracyStats, MarketConfidence } from './src/types/index.js';
 import { footballDataService } from './src/services/FootballDataService.js';
 import { MultiSourceEngine } from './src/services/MultiSourceEngine.js';
+import { OddsProvider } from './src/services/providers/OddsProvider.js';
 import { MarketEvaluationEngine, StatisticalConfidenceEngine, DataIntegrityAuditor, DataQualityEngine, ModuBetScoreEngine, WhyNotBetEngine } from './src/services/AnalysisEngine.js';
 
 const app = express();
@@ -117,7 +118,8 @@ app.get('/api/fixtures/:id', async (req, res) => {
 app.get('/api/diagnostics', async (req, res) => {
   const { matchId } = req.query;
   const diagnostics = footballDataService.getDiagnostics(typeof matchId === 'string' ? matchId : undefined);
-  res.json(diagnostics);
+  const oddsDiagnostics = new OddsProvider().getDiagnostics();
+  res.json({ ...diagnostics, oddsDiagnostics });
 });
 
 // Diagnostic Probe Endpoint

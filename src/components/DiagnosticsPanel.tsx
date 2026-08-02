@@ -52,6 +52,32 @@ interface DiagnosticsData {
     homeTeam: string | null;
     awayTeam: string | null;
   };
+  oddsDiagnostics?: {
+    apiKeysConfigured: {
+      theOddsApi: boolean;
+      apiFootball: boolean;
+    };
+    quotaStats: {
+      remainingRequests: number | null;
+      requestsUsed: number | null;
+      lastChecked: string | null;
+    };
+    cacheStats: {
+      oddsApiEventsCached: number;
+      matchOddsCached: number;
+      cacheTtlMinutes: number;
+    };
+    lastCallStatus: {
+      success: boolean;
+      message: string;
+      timestamp: string | null;
+    };
+    safetyEnforcement: {
+      rule: string;
+      active: boolean;
+      description: string;
+    };
+  };
 }
 
 interface DiagnosticsPanelProps {
@@ -209,6 +235,69 @@ export function DiagnosticsPanel({ selectedMatch }: DiagnosticsPanelProps) {
                     </div>
                   </div>
                 </div>
+
+                {/* 1.5 Real Bookmaker Odds Provider Status */}
+                {data.oddsDiagnostics && (
+                  <div className="p-3.5 bg-slate-950/50 border border-amber-500/30 rounded-xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400 font-bold uppercase text-[10px] tracking-wider flex items-center gap-1.5">
+                        <Radio className="w-3 h-3 text-amber-400" /> Ingesta de Cuotas Reales (The Odds API / API-Football)
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          data.oddsDiagnostics.apiKeysConfigured.theOddsApi || data.oddsDiagnostics.apiKeysConfigured.apiFootball
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                            : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                        }`}
+                      >
+                        {data.oddsDiagnostics.apiKeysConfigured.theOddsApi || data.oddsDiagnostics.apiKeysConfigured.apiFootball
+                          ? 'API CUOTAS ACTIVA'
+                          : 'MODO PROYECCION (SIN API KEY)'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+                      <div>
+                        <span className="text-slate-500 block">THE_ODDS_API_KEY:</span>
+                        <span className={data.oddsDiagnostics.apiKeysConfigured.theOddsApi ? 'text-emerald-400 font-bold' : 'text-slate-400'}>
+                          {data.oddsDiagnostics.apiKeysConfigured.theOddsApi ? 'Configurada (500 req/mes)' : 'No detectada'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">API_FOOTBALL_KEY:</span>
+                        <span className={data.oddsDiagnostics.apiKeysConfigured.apiFootball ? 'text-emerald-400 font-bold' : 'text-slate-400'}>
+                          {data.oddsDiagnostics.apiKeysConfigured.apiFootball ? 'Configurada' : 'No detectada'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Cuota Restante The Odds API:</span>
+                        <span className="text-amber-300 font-bold">
+                          {data.oddsDiagnostics.quotaStats.remainingRequests !== null
+                            ? `${data.oddsDiagnostics.quotaStats.remainingRequests} solicitudes`
+                            : 'Pendiente de llamada'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Caché de Cuotas TTL:</span>
+                        <span className="text-cyan-300 font-semibold">
+                          20 min ({data.oddsDiagnostics.cacheStats.matchOddsCached} partidos en caché)
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="p-2 bg-slate-900 rounded border border-slate-800 text-[10.5px] mt-1">
+                      <span className="text-slate-400 block font-bold mb-0.5">Estado Ingesta Cuotas:</span>
+                      <span className={data.oddsDiagnostics.lastCallStatus.success ? 'text-emerald-300' : 'text-amber-300'}>
+                        {data.oddsDiagnostics.lastCallStatus.message}
+                      </span>
+                    </div>
+
+                    <div className="p-2 bg-amber-500/10 border border-amber-500/20 rounded text-[10px] text-amber-200/90 leading-tight">
+                      <strong className="block text-amber-300 mb-0.5">Regla de Seguridad Activa:</strong>
+                      {data.oddsDiagnostics.safetyEnforcement.description}
+                    </div>
+                  </div>
+                )}
 
                 {/* 2. Last API Request URL, HTTP Status & Parameters */}
                 <div className="p-3.5 bg-slate-950/50 border border-slate-800 rounded-xl space-y-2.5">

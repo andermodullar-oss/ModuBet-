@@ -14,7 +14,25 @@ import {
  */
 export class OddsProvider extends BaseProvider {
   private oddsApiKey: string | null = process.env.THE_ODDS_API_KEY || process.env.ODDS_API_KEY || null;
-  private apiFootballKey: string | null = process.env.API_FOOTBALL_KEY || null;
+  private apiFootballKey: string | null = process.env.API_FOOTBALL_KEY || process.env.FOOTBALL_DATA_API_KEY || null;
+
+  // Static 20-minute TTL caches to optimize free API tier usage
+  private static oddsApiEventsCache = new Map<string, { data: any[]; timestamp: number }>();
+  private static matchOddsCache = new Map<string, { odds: BettingOdds; timestamp: number }>();
+  private static CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutes TTL
+
+  // Quota and status tracking
+  private quotaStats = {
+    remainingRequests: null as number | null,
+    requestsUsed: null as number | null,
+    lastChecked: null as string | null
+  };
+
+  private lastCallStatus = {
+    success: false,
+    message: 'Sin llamadas realizadas a la API de cuotas.',
+    timestamp: null as string | null
+  };
 
   constructor() {
     super(
@@ -26,31 +44,156 @@ export class OddsProvider extends BaseProvider {
   }
 
   /**
-   * Fetch real bookmaker odds from The Odds API
-   * Endpoint: https://api.the-odds-api.com/v4/sports/{sportKey}/odds
+   * Helper: Map internal league names to The Odds API sport keys
    */
-  public async fetchOddsFromTheOddsApi(sportKey: string = 'soccer_epl'): Promise<BettingOdds | null> {
+  public static mapLeagueToSportKey(league?: string): string {
+    const normalized = (league || '').toLowerCase();
+    if (normalized.includes('premier') || normalized.includes('epl') || normalized.includes('inglaterra')) return 'soccer_epl';
+    if (normalized.includes('la liga') || normalized.includes('españa') || normalized.includes('santander')) return 'soccer_spain_la_liga';
+    if (normalized.includes('serie a') || normalized.includes('italia')) return 'soccer_italy_serie_a';
+    if (normalized.includes('bundesliga') || normalized.includes('alemania')) return 'soccer_germany_bundesliga';
+    if (normalized.includes('champions') || normalized.includes('ucl')) return 'soccer_uefa_champs_league';
+    if (normalized.includes('ligue 1') || normalized.includes('francia')) return 'soccer_france_ligue_one';
+    if (normalized.includes('brasil') || normalized.includes('campeonato')) return 'soccer_brazil_campeonato';
+    if (normalized.includes('europa league')) return 'soccer_uefa_europa_league';
+    return 'soccer_epl';
+  }
+
+  /**
+   * Helper: Normalized team name matching for fuzzy comparison across data feeds
+   */
+  public static isTeamNameMatch(nameA: string, nameB: string): boolean {
+    if (!nameA || !nameB) return false;
+    const clean = (s: string) => s.toLowerCase()
+      .replace(/\b(fc|cf|real|ac|sc|club|de|utd|united|city|town|athletic|atletico|atletico|spvgg|rb|tsv)\b/g, '')
+      .replace(/[^a-z0-9]/g, '')
+      .trim();
+
+    const cA = clean(nameA);
+    const cB = clean(nameB);
+
+    if (!cA || !cB) return nameA.toLowerCase() === nameB.toLowerCase();
+    return cA.includes(cB) || cB.includes(cA);
+  }
+
+  /**
+   * Fetch all odds events for a sport key from The Odds API with 20-min TTL caching
+   */
+  public async fetchOddsApiSportEvents(sportKey: string = 'soccer_epl'): Promise<any[] | null> {
+    const now = Date.now();
+    const cached = OddsProvider.oddsApiEventsCache.get(sportKey);
+
+    if (cached && (now - cached.timestamp < OddsProvider.CACHE_TTL_MS)) {
+      console.log(`[OddsProvider] Cache hit para sportKey: ${sportKey} (${cached.data.length} eventos en caché)`);
+      return cached.data;
+    }
+
     if (!this.oddsApiKey) {
-      console.warn('[OddsProvider] No THE_ODDS_API_KEY provided. REAL_API odds ingestion bypassed.');
+      this.lastCallStatus = {
+        success: false,
+        message: 'Sin THE_ODDS_API_KEY configurada. Ingesta de cuotas reales omitida para proteger cuota API.',
+        timestamp: new Date().toISOString()
+      };
       return null;
     }
 
     try {
       const url = `https://api.the-odds-api.com/v4/sports/${sportKey}/odds/?apiKey=${this.oddsApiKey}&regions=eu,uk,us&markets=h2h,totals,btts&oddsFormat=decimal`;
+      console.log(`[OddsProvider] Solicitando cuotas reales a The Odds API (${sportKey})...`);
       const res = await fetch(url);
+
+      // Parse quota headers
+      const remaining = res.headers.get('x-requests-remaining');
+      const used = res.headers.get('x-requests-used');
+      if (remaining) this.quotaStats.remainingRequests = parseInt(remaining, 10);
+      if (used) this.quotaStats.requestsUsed = parseInt(used, 10);
+      this.quotaStats.lastChecked = new Date().toISOString();
+
       if (!res.ok) {
-        console.warn(`[OddsProvider] The Odds API HTTP Error ${res.status}`);
+        const msg = `HTTP Error ${res.status} de The Odds API`;
+        console.warn(`[OddsProvider] ${msg}`);
+        this.lastCallStatus = { success: false, message: msg, timestamp: new Date().toISOString() };
         return null;
       }
-      const data = await res.json();
-      if (!Array.isArray(data) || data.length === 0) return null;
 
-      // Extract first match market for illustration/parsing
-      return this.parseOddsApiMatch(data[0]);
-    } catch (err) {
-      console.error('[OddsProvider] Error fetching from The Odds API:', err);
+      const data = await res.json();
+      if (!Array.isArray(data)) return null;
+
+      OddsProvider.oddsApiEventsCache.set(sportKey, { data, timestamp: now });
+      this.lastCallStatus = {
+        success: true,
+        message: `HTTP 200 OK (${data.length} partidos recuperados). Solicitudes restantes: ${this.quotaStats.remainingRequests ?? 'N/D'}`,
+        timestamp: new Date().toISOString()
+      };
+
+      return data;
+    } catch (err: any) {
+      const msg = `Error de conexión con The Odds API: ${err?.message || 'Fallo de red'}`;
+      console.error(`[OddsProvider] ${msg}`);
+      this.lastCallStatus = { success: false, message: msg, timestamp: new Date().toISOString() };
       return null;
     }
+  }
+
+  /**
+   * Fetch single match odds from The Odds API
+   */
+  public async fetchOddsFromTheOddsApi(sportKey: string = 'soccer_epl'): Promise<BettingOdds | null> {
+    const events = await this.fetchOddsApiSportEvents(sportKey);
+    if (!events || events.length === 0) return null;
+    return this.parseOddsApiMatch(events[0]);
+  }
+
+  /**
+   * Fetch real odds for a specific match from available feeds
+   */
+  public async fetchRealOddsForMatch(
+    homeTeam: string,
+    awayTeam: string,
+    league?: string,
+    fixtureId?: number
+  ): Promise<BettingOdds | null> {
+    const cacheKey = `${homeTeam.toLowerCase()}_vs_${awayTeam.toLowerCase()}`;
+    const now = Date.now();
+    const cached = OddsProvider.matchOddsCache.get(cacheKey);
+
+    if (cached && (now - cached.timestamp < OddsProvider.CACHE_TTL_MS)) {
+      return cached.odds;
+    }
+
+    // 1. Attempt lookup in The Odds API feed
+    if (this.oddsApiKey) {
+      const sportKey = OddsProvider.mapLeagueToSportKey(league);
+      const events = await this.fetchOddsApiSportEvents(sportKey);
+
+      if (events && events.length > 0) {
+        const matchedEvent = events.find((e: any) => 
+          e.home_team && e.away_team &&
+          OddsProvider.isTeamNameMatch(e.home_team, homeTeam) &&
+          OddsProvider.isTeamNameMatch(e.away_team, awayTeam)
+        );
+
+        if (matchedEvent) {
+          const parsed = this.parseOddsApiMatch(matchedEvent);
+          if (parsed) {
+            OddsProvider.matchOddsCache.set(cacheKey, { odds: parsed, timestamp: now });
+            console.log(`[OddsProvider] REAL_API cuotas emparejadas con éxito para ${homeTeam} vs ${awayTeam}`);
+            return parsed;
+          }
+        }
+      }
+    }
+
+    // 2. Attempt lookup in API-Football Odds endpoint if fixtureId is provided
+    if (this.apiFootballKey && fixtureId) {
+      const apiFootballOdds = await this.fetchOddsFromApiFootball(fixtureId);
+      if (apiFootballOdds) {
+        OddsProvider.matchOddsCache.set(cacheKey, { odds: apiFootballOdds, timestamp: now });
+        return apiFootballOdds;
+      }
+    }
+
+    return null;
   }
 
   /**
@@ -286,5 +429,34 @@ export class OddsProvider extends BaseProvider {
       }
     ];
   }
+
+  /**
+   * Diagnostic method returning status of real odds ingestion & quota status
+   */
+  public getDiagnostics() {
+    return {
+      apiKeysConfigured: {
+        theOddsApi: Boolean(this.oddsApiKey),
+        apiFootball: Boolean(this.apiFootballKey)
+      },
+      quotaStats: {
+        remainingRequests: this.quotaStats.remainingRequests,
+        requestsUsed: this.quotaStats.requestsUsed,
+        lastChecked: this.quotaStats.lastChecked
+      },
+      cacheStats: {
+        oddsApiEventsCached: OddsProvider.oddsApiEventsCache.size,
+        matchOddsCached: OddsProvider.matchOddsCache.size,
+        cacheTtlMinutes: 20
+      },
+      lastCallStatus: this.lastCallStatus,
+      safetyEnforcement: {
+        rule: 'STRICT_REAL_API_REQUIRED_FOR_EV',
+        active: true,
+        description: 'ModuBet IA exige datos de cuotas reales de casas de apuestas (REAL_API / The Odds API / API-Football) para habilitar recomendaciones +EV y Criterio de Kelly. Las cuotas MODEL_PROJECTED no generan apuestas.'
+      }
+    };
+  }
 }
+
 

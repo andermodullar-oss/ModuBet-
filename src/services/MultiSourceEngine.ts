@@ -34,16 +34,30 @@ export class MultiSourceEngine {
   private async processMatchEnrichment(match: MatchFixture): Promise<MatchFixture> {
     const start = Date.now();
 
-    // 1. Analyze Odds Movement & Odds Feeds
+    // 1. Attempt Real Odds Ingestion if current odds are not REAL_API
+    let currentOdds = match.odds;
+    if (currentOdds?.origin !== 'REAL_API' && currentOdds?.origin !== 'REAL_API_FACT') {
+      const realOdds = await this.oddsProvider.fetchRealOddsForMatch(
+        match.homeTeam.name,
+        match.awayTeam.name,
+        match.league,
+        parseInt((match.id || '').replace('real_', ''), 10) || undefined
+      );
+      if (realOdds && realOdds.origin === 'REAL_API') {
+        currentOdds = realOdds;
+      }
+    }
+
+    // Analyze Odds Movement & Odds Feeds
     const oddsMovement = this.oddsProvider.analyzeOddsMovement(
       {
-        ...match.odds,
-        homeWin: match.odds.openingHomeWin || parseFloat((match.odds.homeWin * 1.05).toFixed(2)),
-        over25: match.odds.openingOver25 || parseFloat((match.odds.over25 * 1.04).toFixed(2))
+        ...currentOdds,
+        homeWin: currentOdds.openingHomeWin || parseFloat((currentOdds.homeWin * 1.05).toFixed(2)),
+        over25: currentOdds.openingOver25 || parseFloat((currentOdds.over25 * 1.04).toFixed(2))
       },
-      match.odds
+      currentOdds
     );
-    const oddsFeeds = this.oddsProvider.getOddsFeeds(match.odds);
+    const oddsFeeds = this.oddsProvider.getOddsFeeds(currentOdds);
 
     // 2. Lineup & Injury Status Analysis
     const homeLineupRes = this.lineupProvider.getLineupData(match.homeTeam.name, match.homeTeam.lineup);
@@ -82,6 +96,7 @@ export class MultiSourceEngine {
 
     return {
       ...match,
+      odds: currentOdds,
       oddsFeeds,
       oddsMovement,
       enrichment,

@@ -195,6 +195,8 @@ export class FootballDataService {
   private apiKey: string | null = process.env.FOOTBALL_DATA_API_KEY || null;
   private providerMode: 'SIMULATED_PRO' | 'FOOTBALL_DATA_API' = process.env.FOOTBALL_DATA_API_KEY ? 'FOOTBALL_DATA_API' : 'FOOTBALL_DATA_API';
   private cachedMatches: MatchFixture[] = [];
+  private lastCacheTimestamp: number = 0;
+  private CACHE_TTL_MS: number = 20 * 60 * 1000; // 20 minutes TTL
   private lastApiRequestTime: string | null = null;
   private competitionCodes: string[] = [];
   private lastApiFetchStatus: { success: boolean; message: string; timestamp: string; count?: number } = {
@@ -265,6 +267,19 @@ export class FootballDataService {
         return rawMatches.filter(m => m.league === leagueFilter);
       }
       return rawMatches;
+    }    // Check cache TTL before making external API requests
+    const nowMs = Date.now();
+    const isCacheValid = !options?.forceRefresh && 
+      this.cachedMatches.length > 0 && 
+      this.cachedMatches.some(m => m.dataOrigin === 'REAL_API') && 
+      (nowMs - this.lastCacheTimestamp < this.CACHE_TTL_MS);
+
+    if (isCacheValid) {
+      console.log(`[ModuBet IA] Retornando ${this.cachedMatches.length} partidos REAL_API desde caché de 20 min.`);
+      if (leagueFilter && (leagueFilter as string) !== 'ALL') {
+        return this.cachedMatches.filter(m => m.league === leagueFilter);
+      }
+      return this.cachedMatches;
     }
 
     // PRODUCTION MODE: FOOTBALL_DATA_API
@@ -284,55 +299,51 @@ export class FootballDataService {
         { code: 'BL1', league: 'Bundesliga' as League, country: 'Germany' }
       ];
 
-      console.log(`[ModuBet IA API] Fetching real fixtures from supported competition endpoints: PL, PD, SA, CL, BSA, BL1...`);
+      console.log(`[ModuBet IA API] Solicitando partidos reales a Football-Data.org con control de cuota secuencial...`);
       
       this.lastExactUrlCalled = 'https://api.football-data.org/v4/competitions/{PL,PD,SA,CL,BSA,BL1}/matches';
       this.lastRequestParams = { competitions: 'PL,PD,SA,CL,BSA,BL1' };
 
-      const nowMs = Date.now();
       const fourteenDaysAgoMs = nowMs - (14 * 86400 * 1000);
-
       const allFetchedMatches: MatchFixture[] = [];
       const successfulCodes: string[] = [];
-      let totalApiRawCount = 0;
 
-      // Fetch competition endpoints in parallel
-      const fetchPromises = supportedCompetitions.map(async (comp) => {
+      // Fetch competition endpoints sequentially with pacing to avoid HTTP 429 Rate Limit
+      for (let i = 0; i < supportedCompetitions.length; i++) {
+        const comp = supportedCompetitions[i];
         const url = `https://api.football-data.org/v4/competitions/${comp.code}/matches`;
+        
         try {
           const res = await fetch(url, { headers });
           this.lastHttpStatusCode = res.status;
+
+          if (res.status === 429) {
+            console.warn(`[ModuBet IA API] ${comp.code} retornó HTTP 429 (Cuota excedida).`);
+            // Stop additional competition requests to avoid rate lock out
+            break;
+          }
+
           if (!res.ok) {
-            console.warn(`[ModuBet IA API] ${comp.code} returned HTTP ${res.status}`);
-            return [];
+            console.warn(`[ModuBet IA API] ${comp.code} retornó HTTP ${res.status}`);
+            continue;
           }
 
           const rawText = await res.text();
           let json: any = null;
-          try {
-            json = JSON.parse(rawText);
-          } catch {
-            return [];
-          }
+          try { json = JSON.parse(rawText); } catch { continue; }
 
           if (json && Array.isArray(json.matches)) {
             successfulCodes.push(comp.code);
-            totalApiRawCount += json.matches.length;
             this.lastResponseBodyRaw = json;
 
-            // Calculate real team stats and standings dynamically from all matches in competition
             const realStatsMap = computeRealCompetitionStats(json.matches);
 
             const mapped: MatchFixture[] = json.matches
               .filter((m: any) => {
                 const status = m.status;
                 const matchTime = new Date(m.utcDate).getTime();
-
-                // Live matches
                 if (status === 'IN_PLAY' || status === 'PAUSED') return true;
-                // Upcoming matches
                 if (status === 'SCHEDULED' || status === 'TIMED' || status === 'SCHEDULED_TIMED') return true;
-                // Recent matches (finished within last 14 days)
                 if (status === 'FINISHED' || status === 'AWARDED') {
                   return matchTime >= fourteenDaysAgoMs;
                 }
@@ -360,24 +371,9 @@ export class FootballDataService {
                   position: null,
                   positionLabel: 'Posición no disponible',
                   positionOrigin: 'REAL_API_FACT',
-                  played: 0,
-                  wins: 0,
-                  draws: 0,
-                  losses: 0,
-                  goalsFor: 0,
-                  goalsAgainst: 0,
-                  xGFor: 0,
-                  xGAgainst: 0,
-                  recentForm: [],
-                  formOrigin: 'CALCULATED_STAT',
-                  statsOrigin: 'CALCULATED_STAT',
-                  avgPossession: 50,
-                  avgShotsOnTarget: 0,
-                  avgCorners: 0,
-                  avgCards: 0,
-                  cleanSheetRate: 0,
-                  failedToScoreRate: 0,
-                  keyInjuries: []
+                  played: 0, wins: 0, draws: 0, losses: 0, goalsFor: 0, goalsAgainst: 0, xGFor: 0, xGAgainst: 0,
+                  recentForm: [], formOrigin: 'CALCULATED_STAT', statsOrigin: 'CALCULATED_STAT',
+                  avgPossession: 50, avgShotsOnTarget: 0, avgCorners: 0, avgCards: 0, cleanSheetRate: 0, failedToScoreRate: 0, keyInjuries: []
                 };
 
                 const awayTeamStats: TeamStats = calculatedAwayStats || {
@@ -387,27 +383,11 @@ export class FootballDataService {
                   position: null,
                   positionLabel: 'Posición no disponible',
                   positionOrigin: 'REAL_API_FACT',
-                  played: 0,
-                  wins: 0,
-                  draws: 0,
-                  losses: 0,
-                  goalsFor: 0,
-                  goalsAgainst: 0,
-                  xGFor: 0,
-                  xGAgainst: 0,
-                  recentForm: [],
-                  formOrigin: 'CALCULATED_STAT',
-                  statsOrigin: 'CALCULATED_STAT',
-                  avgPossession: 50,
-                  avgShotsOnTarget: 0,
-                  avgCorners: 0,
-                  avgCards: 0,
-                  cleanSheetRate: 0,
-                  failedToScoreRate: 0,
-                  keyInjuries: []
+                  played: 0, wins: 0, draws: 0, losses: 0, goalsFor: 0, goalsAgainst: 0, xGFor: 0, xGAgainst: 0,
+                  recentForm: [], formOrigin: 'CALCULATED_STAT', statsOrigin: 'CALCULATED_STAT',
+                  avgPossession: 50, avgShotsOnTarget: 0, avgCorners: 0, avgCards: 0, cleanSheetRate: 0, failedToScoreRate: 0, keyInjuries: []
                 };
 
-                // Real H2H from finished matches in competition
                 const realH2H: HeadToHeadRecord[] = json.matches
                   .filter((m: any) => (m.status === 'FINISHED' || m.status === 'AWARDED') &&
                     ((m.homeTeam?.id === match.homeTeam?.id && m.awayTeam?.id === match.awayTeam?.id) ||
@@ -435,34 +415,24 @@ export class FootballDataService {
                   awayTeam: awayTeamStats,
                   headToHead: realH2H,
                   odds: {
-                    homeWin: 1.90,
-                    draw: 3.50,
-                    awayWin: 4.10,
-                    over25: 1.75,
-                    under25: 2.05,
-                    over15: 1.25,
-                    bttsYes: 1.70,
-                    bttsNo: 2.10,
-                    homeOver15: 1.32,
-                    cornersOver85: 1.55,
-                    cardsOver35: 1.70,
-                    dnbHome: 1.35,
+                    homeWin: 1.90, draw: 3.50, awayWin: 4.10, over25: 1.75, under25: 2.05, over15: 1.25,
+                    bttsYes: 1.70, bttsNo: 2.10, homeOver15: 1.32, cornersOver85: 1.55, cardsOver35: 1.70, dnbHome: 1.35,
                     origin: 'MODEL_PROJECTED'
                   }
                 };
               });
 
-            return mapped;
+            allFetchedMatches.push(...mapped);
           }
-          return [];
         } catch (e) {
           console.warn(`[ModuBet IA API] Error fetching competition ${comp.code}:`, e);
-          return [];
         }
-      });
 
-      const results = await Promise.all(fetchPromises);
-      results.forEach(mList => allFetchedMatches.push(...mList));
+        // Pacing delay (300ms) between sequential calls to preserve quota
+        if (i < supportedCompetitions.length - 1) {
+          await new Promise(r => setTimeout(r, 300));
+        }
+      }
 
       // Sort: LIVE first, then UPCOMING (earliest date first), then RECENT (most recent first)
       allFetchedMatches.sort((a, b) => {
@@ -481,9 +451,10 @@ export class FootballDataService {
       this.competitionCodes = successfulCodes;
       
       if (allFetchedMatches.length > 0) {
+        this.lastCacheTimestamp = Date.now();
         this.lastApiFetchStatus = {
           success: true,
-          message: `API REAL CONECTADA: Se obtuvieron ${allFetchedMatches.length} partidos (UPCOMING/LIVE/RECENT) de las ligas [${successfulCodes.join(', ')}].`,
+          message: `API REAL CONECTADA: Se obtuvieron ${allFetchedMatches.length} partidos reales de las ligas [${successfulCodes.join(', ')}].`,
           timestamp: new Date().toISOString(),
           count: allFetchedMatches.length
         };
@@ -495,9 +466,18 @@ export class FootballDataService {
         }
         return allFetchedMatches;
       } else {
+        // If 0 matches returned on this attempt, but existing cache has real matches, keep cached matches
+        if (this.cachedMatches.length > 0 && this.cachedMatches.some(m => m.dataOrigin === 'REAL_API')) {
+          console.log(`[ModuBet IA] Intento de actualización devolvió 0, reteniendo ${this.cachedMatches.length} partidos REAL_API existentes en caché.`);
+          if (leagueFilter && (leagueFilter as string) !== 'ALL') {
+            return this.cachedMatches.filter(m => m.league === leagueFilter);
+          }
+          return this.cachedMatches;
+        }
+
         this.lastApiFetchStatus = {
           success: false,
-          message: `API HTTP 200 OK pero 0 partidos próximos/en vivo fueron devueltos para las ligas consultadas.`,
+          message: `API HTTP ${this.lastHttpStatusCode || 200} OK pero 0 partidos devueltos para las ligas consultadas.`,
           timestamp: new Date().toISOString(),
           count: 0
         };
@@ -512,9 +492,13 @@ export class FootballDataService {
       console.warn('[ModuBet IA] Football-Data.org API request failed', e);
     }
 
-    // In production mode, if no real matches returned from API, return empty array (never simulated)
+    // Return existing cached matches if available rather than clearing to empty
+    if (this.cachedMatches.length > 0) {
+      console.log(`[ModuBet IA] Retornando ${this.cachedMatches.length} partidos existentes de caché tras error de API.`);
+      return this.cachedMatches;
+    }
+
     console.log('[ModuBet IA] DATA SOURCE -> REAL API MODE ACTIVE (0 matches returned)');
-    this.cachedMatches = [];
     return [];
   }
 
