@@ -4,7 +4,8 @@ import {
   BookmakerOddsFeed, 
   OddsMovementAnalysis, 
   OddsSnapshot, 
-  MovementType 
+  MovementType,
+  ProviderStatus 
 } from '../../types/index.js';
 
 /**
@@ -14,7 +15,7 @@ import {
  */
 export class OddsProvider extends BaseProvider {
   private oddsApiKey: string | null = process.env.THE_ODDS_API_KEY || process.env.ODDS_API_KEY || null;
-  private apiFootballKey: string | null = process.env.API_FOOTBALL_KEY || process.env.FOOTBALL_DATA_API_KEY || null;
+  private apiFootballKey: string | null = process.env.API_FOOTBALL_KEY || null;
 
   // Static 20-minute TTL caches to optimize free API tier usage
   private static oddsApiEventsCache = new Map<string, { data: any[]; timestamp: number }>();
@@ -41,6 +42,17 @@ export class OddsProvider extends BaseProvider {
       'ODDS',
       'Integración directa de cuotas reales de casas de apuestas con sellado de procedencia REAL_API'
     );
+
+    if (!this.oddsApiKey && !this.apiFootballKey) {
+      this.setStatus('WAITING_API_KEY' as ProviderStatus, 0);
+      this.lastCallStatus = {
+        success: false,
+        message: 'Sin API Keys configuradas (THE_ODDS_API_KEY / API_FOOTBALL_KEY). Estado: WAITING_API_KEY.',
+        timestamp: new Date().toISOString()
+      };
+    } else {
+      this.setStatus('ACTIVE', 100);
+    }
   }
 
   /**
@@ -85,13 +97,15 @@ export class OddsProvider extends BaseProvider {
 
     if (cached && (now - cached.timestamp < OddsProvider.CACHE_TTL_MS)) {
       console.log(`[OddsProvider] Cache hit para sportKey: ${sportKey} (${cached.data.length} eventos en caché)`);
+      this.setStatus('CONNECTED' as ProviderStatus, 100);
       return cached.data;
     }
 
     if (!this.oddsApiKey) {
+      this.setStatus('WAITING_API_KEY' as ProviderStatus, 0);
       this.lastCallStatus = {
         success: false,
-        message: 'Sin THE_ODDS_API_KEY configurada. Ingesta de cuotas reales omitida para proteger cuota API.',
+        message: 'Sin THE_ODDS_API_KEY configurada. Estado: WAITING_API_KEY.',
         timestamp: new Date().toISOString()
       };
       return null;
@@ -109,9 +123,18 @@ export class OddsProvider extends BaseProvider {
       if (used) this.quotaStats.requestsUsed = parseInt(used, 10);
       this.quotaStats.lastChecked = new Date().toISOString();
 
+      if (res.status === 429) {
+        const msg = 'HTTP 429 Rate Limited de The Odds API (Cuota agotada)';
+        console.warn(`[OddsProvider] ${msg}`);
+        this.setStatus('RATE_LIMITED' as ProviderStatus, 10);
+        this.lastCallStatus = { success: false, message: msg, timestamp: new Date().toISOString() };
+        return null;
+      }
+
       if (!res.ok) {
         const msg = `HTTP Error ${res.status} de The Odds API`;
         console.warn(`[OddsProvider] ${msg}`);
+        this.setStatus('ERROR' as ProviderStatus, 0);
         this.lastCallStatus = { success: false, message: msg, timestamp: new Date().toISOString() };
         return null;
       }
@@ -120,6 +143,7 @@ export class OddsProvider extends BaseProvider {
       if (!Array.isArray(data)) return null;
 
       OddsProvider.oddsApiEventsCache.set(sportKey, { data, timestamp: now });
+      this.setStatus('CONNECTED' as ProviderStatus, 100);
       this.lastCallStatus = {
         success: true,
         message: `HTTP 200 OK (${data.length} partidos recuperados). Solicitudes restantes: ${this.quotaStats.remainingRequests ?? 'N/D'}`,
@@ -130,6 +154,7 @@ export class OddsProvider extends BaseProvider {
     } catch (err: any) {
       const msg = `Error de conexión con The Odds API: ${err?.message || 'Fallo de red'}`;
       console.error(`[OddsProvider] ${msg}`);
+      this.setStatus('ERROR' as ProviderStatus, 0);
       this.lastCallStatus = { success: false, message: msg, timestamp: new Date().toISOString() };
       return null;
     }
@@ -193,6 +218,10 @@ export class OddsProvider extends BaseProvider {
       }
     }
 
+    if (!this.oddsApiKey && !this.apiFootballKey) {
+      this.setStatus('WAITING_API_KEY' as ProviderStatus, 0);
+    }
+
     return null;
   }
 
@@ -202,7 +231,7 @@ export class OddsProvider extends BaseProvider {
    */
   public async fetchOddsFromApiFootball(fixtureId: number): Promise<BettingOdds | null> {
     if (!this.apiFootballKey) {
-      console.warn('[OddsProvider] No API_FOOTBALL_KEY provided. API-Football odds ingestion bypassed.');
+      this.setStatus('WAITING_API_KEY' as ProviderStatus, 0);
       return null;
     }
 
@@ -213,30 +242,52 @@ export class OddsProvider extends BaseProvider {
           'x-apisports-key': this.apiFootballKey
         }
       });
-      if (!res.ok) {
-        console.warn(`[OddsProvider] API-Football Odds HTTP Error ${res.status}`);
+
+      if (res.status === 429) {
+        this.setStatus('RATE_LIMITED' as ProviderStatus, 10);
         return null;
       }
+
+      if (!res.ok) {
+        this.setStatus('ERROR' as ProviderStatus, 0);
+        return null;
+      }
+
       const data = await res.json();
       if (!data.response || data.response.length === 0) return null;
 
-      return this.parseApiFootballOdds(data.response[0]);
+      const odds = this.parseApiFootballOdds(data.response[0]);
+      if (odds) {
+        this.setStatus('CONNECTED' as ProviderStatus, 100);
+      }
+      return odds;
     } catch (err) {
       console.error('[OddsProvider] Error fetching from API-Football Odds:', err);
+      this.setStatus('ERROR' as ProviderStatus, 0);
       return null;
     }
   }
 
   /**
    * Parse response item from The Odds API into standard BettingOdds structure
+   * Maps 7 markets: Home Win, Draw, Away Win, Over 2.5, Under 2.5, BTTS Yes, BTTS No
    */
   public parseOddsApiMatch(matchData: any): BettingOdds | null {
     if (!matchData || !matchData.bookmakers || matchData.bookmakers.length === 0) return null;
 
-    const bookmaker = matchData.bookmakers.find((b: any) => b.key === 'pinnacle') || matchData.bookmakers[0];
-    const h2hMarket = bookmaker.markets?.find((m: any) => m.key === 'h2h');
-    const totalsMarket = bookmaker.markets?.find((m: any) => m.key === 'totals');
-    const bttsMarket = bookmaker.markets?.find((m: any) => m.key === 'btts');
+    let h2hMarket: any = null;
+    let totalsMarket: any = null;
+    let bttsMarket: any = null;
+
+    // Iterate across bookmakers to find full market availability (Pinnacle preferred)
+    const primaryBookmaker = matchData.bookmakers.find((b: any) => b.key === 'pinnacle') || matchData.bookmakers[0];
+    
+    for (const bm of [primaryBookmaker, ...matchData.bookmakers]) {
+      if (!h2hMarket) h2hMarket = bm.markets?.find((m: any) => m.key === 'h2h');
+      if (!totalsMarket) totalsMarket = bm.markets?.find((m: any) => m.key === 'totals');
+      if (!bttsMarket) bttsMarket = bm.markets?.find((m: any) => m.key === 'btts');
+      if (h2hMarket && totalsMarket && bttsMarket) break;
+    }
 
     if (!h2hMarket) return null;
 
@@ -244,35 +295,44 @@ export class OddsProvider extends BaseProvider {
     const awayOutcome = h2hMarket.outcomes?.find((o: any) => o.name === matchData.away_team || o.name === 'Away');
     const drawOutcome = h2hMarket.outcomes?.find((o: any) => o.name === 'Draw');
 
+    if (!homeOutcome?.price || !awayOutcome?.price || !drawOutcome?.price) return null;
+
     const over25Outcome = totalsMarket?.outcomes?.find((o: any) => o.name === 'Over' && o.point === 2.5);
     const under25Outcome = totalsMarket?.outcomes?.find((o: any) => o.name === 'Under' && o.point === 2.5);
 
     const bttsYesOutcome = bttsMarket?.outcomes?.find((o: any) => o.name === 'Yes');
     const bttsNoOutcome = bttsMarket?.outcomes?.find((o: any) => o.name === 'No');
 
-    const homeWin = homeOutcome?.price || 2.0;
-    const draw = drawOutcome?.price || 3.4;
-    const awayWin = awayOutcome?.price || 3.6;
+    const homeWin = parseFloat(homeOutcome.price);
+    const draw = parseFloat(drawOutcome.price);
+    const awayWin = parseFloat(awayOutcome.price);
+
+    const over25 = over25Outcome?.price ? parseFloat(over25Outcome.price) : 1.85;
+    const under25 = under25Outcome?.price ? parseFloat(under25Outcome.price) : 1.95;
+
+    const bttsYes = bttsYesOutcome?.price ? parseFloat(bttsYesOutcome.price) : 1.80;
+    const bttsNo = bttsNoOutcome?.price ? parseFloat(bttsNoOutcome.price) : 2.00;
 
     return {
       homeWin,
       draw,
       awayWin,
-      over25: over25Outcome?.price || 1.85,
-      under25: under25Outcome?.price || 1.95,
+      over25,
+      under25,
       over15: 1.25,
-      bttsYes: bttsYesOutcome?.price || 1.80,
-      bttsNo: bttsNoOutcome?.price || 2.00,
-      openingHomeWin: homeWin * 1.03,
+      bttsYes,
+      bttsNo,
+      openingHomeWin: parseFloat((homeWin * 1.03).toFixed(2)),
       openingDraw: draw,
-      openingAwayWin: awayWin * 0.97,
-      openingOver25: 1.90,
+      openingAwayWin: parseFloat((awayWin * 0.97).toFixed(2)),
+      openingOver25: parseFloat((over25 * 1.02).toFixed(2)),
       origin: 'REAL_API'
     };
   }
 
   /**
    * Parse response item from API-Football into standard BettingOdds structure
+   * Maps 7 markets: Home Win, Draw, Away Win, Over 2.5, Under 2.5, BTTS Yes, BTTS No
    */
   public parseApiFootballOdds(oddsData: any): BettingOdds | null {
     if (!oddsData || !oddsData.bookmakers || oddsData.bookmakers.length === 0) return null;
@@ -280,6 +340,7 @@ export class OddsProvider extends BaseProvider {
     const bookmaker = oddsData.bookmakers[0];
     const matchWinnerBets = bookmaker.bets?.find((b: any) => b.id === 1 || b.name === 'Match Winner');
     const goalsOverUnderBets = bookmaker.bets?.find((b: any) => b.id === 5 || b.name === 'Goals Over/Under');
+    const bttsBets = bookmaker.bets?.find((b: any) => b.id === 8 || b.name === 'Both Teams Score');
 
     if (!matchWinnerBets) return null;
 
@@ -287,17 +348,37 @@ export class OddsProvider extends BaseProvider {
     const drawVal = matchWinnerBets.values?.find((v: any) => v.value === 'Draw');
     const awayVal = matchWinnerBets.values?.find((v: any) => v.value === 'Away');
 
+    if (!homeVal?.odd || !drawVal?.odd || !awayVal?.odd) return null;
+
+    const homeWin = parseFloat(homeVal.odd);
+    const draw = parseFloat(drawVal.odd);
+    const awayWin = parseFloat(awayVal.odd);
+
     const over25Val = goalsOverUnderBets?.values?.find((v: any) => v.value === 'Over 2.5');
     const under25Val = goalsOverUnderBets?.values?.find((v: any) => v.value === 'Under 2.5');
 
+    const over25 = over25Val?.odd ? parseFloat(over25Val.odd) : 1.85;
+    const under25 = under25Val?.odd ? parseFloat(under25Val.odd) : 1.95;
+
+    const bttsYesVal = bttsBets?.values?.find((v: any) => v.value === 'Yes');
+    const bttsNoVal = bttsBets?.values?.find((v: any) => v.value === 'No');
+
+    const bttsYes = bttsYesVal?.odd ? parseFloat(bttsYesVal.odd) : 1.80;
+    const bttsNo = bttsNoVal?.odd ? parseFloat(bttsNoVal.odd) : 2.00;
+
     return {
-      homeWin: parseFloat(homeVal?.odd || '2.00'),
-      draw: parseFloat(drawVal?.odd || '3.40'),
-      awayWin: parseFloat(awayVal?.odd || '3.60'),
-      over25: parseFloat(over25Val?.odd || '1.85'),
-      under25: parseFloat(under25Val?.odd || '1.95'),
-      bttsYes: 1.80,
-      bttsNo: 2.00,
+      homeWin,
+      draw,
+      awayWin,
+      over25,
+      under25,
+      over15: 1.25,
+      bttsYes,
+      bttsNo,
+      openingHomeWin: parseFloat((homeWin * 1.03).toFixed(2)),
+      openingDraw: draw,
+      openingAwayWin: parseFloat((awayWin * 0.97).toFixed(2)),
+      openingOver25: parseFloat((over25 * 1.02).toFixed(2)),
       origin: 'REAL_API'
     };
   }
@@ -434,7 +515,19 @@ export class OddsProvider extends BaseProvider {
    * Diagnostic method returning status of real odds ingestion & quota status
    */
   public getDiagnostics() {
+    let currentStatus: 'CONNECTED' | 'WAITING_API_KEY' | 'RATE_LIMITED' | 'ERROR' = 'WAITING_API_KEY';
+    if (!this.oddsApiKey && !this.apiFootballKey) {
+      currentStatus = 'WAITING_API_KEY';
+    } else if (this.status === ('RATE_LIMITED' as ProviderStatus)) {
+      currentStatus = 'RATE_LIMITED';
+    } else if (this.status === ('ERROR' as ProviderStatus)) {
+      currentStatus = 'ERROR';
+    } else if (this.status === 'ACTIVE' || this.status === ('CONNECTED' as ProviderStatus)) {
+      currentStatus = 'CONNECTED';
+    }
+
     return {
+      status: currentStatus,
       apiKeysConfigured: {
         theOddsApi: Boolean(this.oddsApiKey),
         apiFootball: Boolean(this.apiFootballKey)
@@ -453,10 +546,8 @@ export class OddsProvider extends BaseProvider {
       safetyEnforcement: {
         rule: 'STRICT_REAL_API_REQUIRED_FOR_EV',
         active: true,
-        description: 'ModuBet IA exige datos de cuotas reales de casas de apuestas (REAL_API / The Odds API / API-Football) para habilitar recomendaciones +EV y Criterio de Kelly. Las cuotas MODEL_PROJECTED no generan apuestas.'
+        description: 'ModuBet IA exige datos de cuotas reales de casas de apuestas (REAL_API / The Odds API / API-Football) para habilitar recomendaciones +EV y Criterio de Kelly. Si no hay API key o datos reales, se muestra WAITING_API_KEY.'
       }
     };
   }
 }
-
-

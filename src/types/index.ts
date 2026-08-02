@@ -201,7 +201,7 @@ export interface MatchEnrichmentDetails {
   coaches?: { homeCoach: string; awayCoach: string; origin: MetricOrigin };
 }
 
-export type ProviderStatus = 'ACTIVE' | 'DEGRADED' | 'OFFLINE' | 'FALLBACK';
+export type ProviderStatus = 'ACTIVE' | 'CONNECTED' | 'DEGRADED' | 'OFFLINE' | 'FALLBACK' | 'WAITING_API_KEY' | 'RATE_LIMITED' | 'ERROR';
 export type ProviderCategory = 'FOOTBALL_DATA' | 'ODDS' | 'LINEUP' | 'INJURY' | 'WEATHER' | 'REFEREE' | 'XG';
 
 export interface ProviderMeta {

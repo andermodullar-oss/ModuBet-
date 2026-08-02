@@ -64,6 +64,7 @@ interface DiagnosticsData {
   };
   providerMetas?: ProviderMeta[];
   oddsDiagnostics?: {
+    status?: 'CONNECTED' | 'WAITING_API_KEY' | 'RATE_LIMITED' | 'ERROR';
     apiKeysConfigured: {
       theOddsApi: boolean;
       apiFootball: boolean;
@@ -259,22 +260,26 @@ export function DiagnosticsPanel({ selectedMatch }: DiagnosticsPanelProps) {
 
                     <div className="space-y-2 pt-1">
                       {data.providerMetas.map((prov) => {
-                        const isConnected = prov.status === 'ACTIVE';
+                        const isConnected = prov.status === 'CONNECTED' || prov.status === 'ACTIVE';
+                        const isWaitingApiKey = prov.status === 'WAITING_API_KEY';
                         const isRateLimited = prov.status === 'RATE_LIMITED';
                         const isError = prov.status === 'ERROR' || prov.status === 'DEGRADED';
                         
                         let badgeClass = 'bg-amber-500/20 text-amber-300 border-amber-500/30';
-                        let badgeText = 'FALLBACK / NO DISPONIBLE';
+                        let badgeText = 'FALLBACK';
 
                         if (isConnected) {
                           badgeClass = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
-                          badgeText = 'CONECTADO (REAL API / STAT)';
+                          badgeText = 'CONNECTED';
+                        } else if (isWaitingApiKey) {
+                          badgeClass = 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+                          badgeText = 'WAITING_API_KEY';
                         } else if (isRateLimited) {
                           badgeClass = 'bg-orange-500/20 text-orange-300 border-orange-500/30';
                           badgeText = 'RATE LIMITED';
                         } else if (isError) {
                           badgeClass = 'bg-rose-500/20 text-rose-300 border-rose-500/30';
-                          badgeText = 'ERROR / DEGRADADO';
+                          badgeText = 'ERROR';
                         }
 
                         return (
@@ -305,17 +310,23 @@ export function DiagnosticsPanel({ selectedMatch }: DiagnosticsPanelProps) {
                       <span className="text-slate-400 font-bold uppercase text-[10px] tracking-wider flex items-center gap-1.5">
                         <Radio className="w-3 h-3 text-amber-400" /> Ingesta de Cuotas Reales (The Odds API / API-Football)
                       </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      {(() => {
+                        const status = data.oddsDiagnostics.status || (
                           data.oddsDiagnostics.apiKeysConfigured.theOddsApi || data.oddsDiagnostics.apiKeysConfigured.apiFootball
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                            : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                        }`}
-                      >
-                        {data.oddsDiagnostics.apiKeysConfigured.theOddsApi || data.oddsDiagnostics.apiKeysConfigured.apiFootball
-                          ? 'API CUOTAS ACTIVA'
-                          : 'MODO PROYECCION (SIN API KEY)'}
-                      </span>
+                            ? 'CONNECTED'
+                            : 'WAITING_API_KEY'
+                        );
+                        let badgeClass = 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+                        if (status === 'CONNECTED') badgeClass = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+                        else if (status === 'RATE_LIMITED') badgeClass = 'bg-orange-500/20 text-orange-300 border-orange-500/30';
+                        else if (status === 'ERROR') badgeClass = 'bg-rose-500/20 text-rose-300 border-rose-500/30';
+
+                        return (
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono border ${badgeClass}`}>
+                            {status === 'RATE_LIMITED' ? 'RATE LIMITED' : status}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
