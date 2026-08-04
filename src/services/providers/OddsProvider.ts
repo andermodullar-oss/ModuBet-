@@ -131,6 +131,15 @@ export class OddsProvider extends BaseProvider {
         return null;
       }
 
+      if (res.status === 401) {
+        const msg = 'API Key de The Odds API no válida o desautorizada (HTTP 401). ModuBet IA usará simulación de cuotas proyectadas (WAITING_API_KEY).';
+        console.warn(`[OddsProvider] ${msg}`);
+        this.setStatus('WAITING_API_KEY' as ProviderStatus, 0);
+        this.lastCallStatus = { success: false, message: msg, timestamp: new Date().toISOString() };
+        this.oddsApiKey = null;
+        return null;
+      }
+
       if (!res.ok) {
         const msg = `HTTP Error ${res.status} de The Odds API`;
         console.warn(`[OddsProvider] ${msg}`);
@@ -245,6 +254,12 @@ export class OddsProvider extends BaseProvider {
 
       if (res.status === 429) {
         this.setStatus('RATE_LIMITED' as ProviderStatus, 10);
+        return null;
+      }
+
+      if (res.status === 401 || res.status === 403) {
+        this.setStatus('WAITING_API_KEY' as ProviderStatus, 0);
+        this.apiFootballKey = null;
         return null;
       }
 

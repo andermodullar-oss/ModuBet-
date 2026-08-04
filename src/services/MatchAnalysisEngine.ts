@@ -165,7 +165,7 @@ export class MatchAnalysisEngine {
 
     // Helper to determine risk tier
     const getRiskTier = (confidence: number) => {
-      if (confidence >= 85) return 'ULTRA_SEGURO';
+      if (confidence >= 85) return 'RIESGO_CONTROLADO';
       if (confidence >= 78) return 'RIESGO_BAJO';
       if (confidence >= 68) return 'RIESGO_MEDIO';
       return 'RIESGO_ALTO';

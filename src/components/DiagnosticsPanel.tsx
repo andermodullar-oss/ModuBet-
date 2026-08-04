@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Bug, RefreshCw, X, ChevronDown, ChevronUp, Database, Radio, CheckCircle2, AlertTriangle, Code, Layers } from 'lucide-react';
 import { MatchFixture } from '../types/index.js';
+import { PROJECT_VERSION, ARCHITECTURE_VERSION } from '../constants/version.js';
 
 interface ProbeResult {
   name: string;
@@ -165,8 +166,8 @@ export function DiagnosticsPanel({ selectedMatch }: DiagnosticsPanelProps) {
               </div>
               <div>
                 <h3 className="text-sm font-bold text-white font-mono flex items-center gap-2">
-                  Diagnóstico de API Football-Data.org
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono">DEBUG</span>
+                  Diagnóstico de API ModuBet IA
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono">v{PROJECT_VERSION} ({ARCHITECTURE_VERSION})</span>
                 </h3>
                 <p className="text-[11px] text-slate-400">Inspección de integración en tiempo real</p>
               </div>
@@ -259,7 +260,7 @@ export function DiagnosticsPanel({ selectedMatch }: DiagnosticsPanelProps) {
                     </div>
 
                     <div className="space-y-2 pt-1">
-                      {data.providerMetas.map((prov) => {
+                      {data.providerMetas.map((prov, provIdx) => {
                         const isConnected = prov.status === 'CONNECTED' || prov.status === 'ACTIVE';
                         const isWaitingApiKey = prov.status === 'WAITING_API_KEY';
                         const isRateLimited = prov.status === 'RATE_LIMITED';
@@ -283,7 +284,7 @@ export function DiagnosticsPanel({ selectedMatch }: DiagnosticsPanelProps) {
                         }
 
                         return (
-                          <div key={prov.id} className="p-2.5 bg-slate-900/90 border border-slate-800 rounded-lg flex flex-col gap-1 text-[11px]">
+                          <div key={prov.id ? `prov-${prov.id}-${provIdx}` : `prov-idx-${provIdx}`} className="p-2.5 bg-slate-900/90 border border-slate-800 rounded-lg flex flex-col gap-1 text-[11px]">
                             <div className="flex items-center justify-between">
                               <span className="font-bold text-white flex items-center gap-1.5">
                                 <span>{prov.name}</span>
@@ -462,7 +463,7 @@ export function DiagnosticsPanel({ selectedMatch }: DiagnosticsPanelProps) {
                   {data.probeResults && data.probeResults.length > 0 ? (
                     <div className="space-y-2 pt-1 max-h-60 overflow-y-auto pr-1">
                       {data.probeResults.map((probe, idx) => (
-                        <div key={idx} className="p-2.5 bg-slate-900/90 border border-slate-800 rounded-lg space-y-1.5 text-[10.5px]">
+                        <div key={`probe-${probe.name || ''}-${idx}`} className="p-2.5 bg-slate-900/90 border border-slate-800 rounded-lg space-y-1.5 text-[10.5px]">
                           <div className="flex items-center justify-between">
                             <span className="font-bold text-white flex items-center gap-1.5">
                               <span>{probe.name}</span>
@@ -523,7 +524,7 @@ export function DiagnosticsPanel({ selectedMatch }: DiagnosticsPanelProps) {
                       <div className="flex flex-wrap gap-1.5">
                         {data.competitionCodes.map((code, idx) => (
                           <span
-                            key={idx}
+                            key={`comp-code-${code}-${idx}`}
                             className="px-2 py-0.5 bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 rounded font-mono text-[10px] font-bold"
                           >
                             {code}
@@ -546,9 +547,9 @@ export function DiagnosticsPanel({ selectedMatch }: DiagnosticsPanelProps) {
 
                   {data.first5RealFixtures && data.first5RealFixtures.length > 0 ? (
                     <div className="space-y-1.5 pt-1">
-                      {data.first5RealFixtures.map((fix) => (
+                      {data.first5RealFixtures.map((fix, fixIdx) => (
                         <div
-                          key={fix.id}
+                          key={fix.id ? `fix-${fix.id}-${fixIdx}` : `fix-idx-${fixIdx}`}
                           className="p-2 bg-slate-900/90 border border-slate-800 rounded-lg flex items-center justify-between text-[11px]"
                         >
                           <div className="space-y-0.5">

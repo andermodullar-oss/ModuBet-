@@ -1,7 +1,7 @@
 import React from 'react';
-import { LayoutDashboard, Radar, BrainCircuit, BarChart3, History, Target, Settings, Sparkles, RefreshCw } from 'lucide-react';
+import { LayoutDashboard, Radar, ShieldAlert, BrainCircuit, BarChart3, History, Target, Settings, Sparkles, RefreshCw } from 'lucide-react';
 
-export type ModuleType = 'dashboard' | 'scanner' | 'analysis' | 'stats' | 'history' | 'accuracy' | 'settings';
+export type ModuleType = 'dashboard' | 'scanner' | 'nobet' | 'analysis' | 'stats' | 'history' | 'accuracy' | 'settings';
 
 interface NavigationProps {
   activeModule: ModuleType;
@@ -19,6 +19,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   const navItems: { id: ModuleType; label: string; icon: React.ReactNode; badge?: string }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'scanner', label: 'Match Scanner', icon: <Radar className="w-4 h-4" />, badge: 'EN VIVO' },
+    { id: 'nobet', label: 'No Bet Engine', icon: <ShieldAlert className="w-4 h-4" />, badge: 'FASE 9' },
     { id: 'analysis', label: 'Analysis Engine', icon: <BrainCircuit className="w-4 h-4" /> },
     { id: 'stats', label: 'Stats Engine', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'history', label: 'Historial', icon: <History className="w-4 h-4" /> },
@@ -146,17 +147,17 @@ export const Navigation: React.FC<NavigationProps> = ({
       </header>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-slate-900/95 backdrop-blur-lg border-t border-slate-800 text-slate-400 px-2 py-1.5 shadow-2xl">
-        <div className="grid grid-cols-7 gap-1 max-w-md mx-auto">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-slate-900/95 backdrop-blur-lg border-t border-slate-800 text-slate-400 px-2 py-1 shadow-2xl safe-area-pb">
+        <div className="flex items-center gap-1 overflow-x-auto scrollbar-none py-0.5 max-w-full">
           {navItems.map((item) => {
             const isActive = activeModule === item.id;
             return (
               <button
                 key={item.id}
                 onClick={() => setActiveModule(item.id)}
-                className={`flex flex-col items-center justify-center py-1.5 rounded-xl transition-all cursor-pointer ${
+                className={`flex flex-col items-center justify-center min-w-[62px] min-h-[44px] px-1 py-1 rounded-xl transition-all cursor-pointer shrink-0 ${
                   isActive
-                    ? 'text-emerald-400 bg-emerald-500/10 font-bold'
+                    ? 'text-emerald-400 bg-emerald-500/10 font-bold border border-emerald-500/20'
                     : 'hover:text-slate-200'
                 }`}
               >
@@ -166,7 +167,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                     <span className="absolute -top-1 -right-2 w-2 h-2 rounded-full bg-red-500 animate-ping" />
                   )}
                 </div>
-                <span className="text-[9px] mt-1 truncate max-w-full font-medium">
+                <span className="text-[9px] mt-0.5 truncate max-w-full font-medium leading-none">
                   {item.label.split(' ')[0]}
                 </span>
               </button>

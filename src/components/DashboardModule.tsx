@@ -7,7 +7,7 @@ interface DashboardModuleProps {
   accuracyStats: AccuracyStats | null;
   providerMode?: 'SIMULATED_PRO' | 'FOOTBALL_DATA_API';
   onSelectMatchForAnalysis: (match: MatchFixture) => void;
-  onNavigateToModule: (module: 'scanner' | 'analysis' | 'accuracy') => void;
+  onNavigateToModule: (module: 'scanner' | 'analysis' | 'accuracy' | 'settings') => void;
   onToggleProviderMode?: (mode: 'SIMULATED_PRO' | 'FOOTBALL_DATA_API') => void;
 }
 
@@ -40,14 +40,22 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               </p>
             </div>
           </div>
-          {onToggleProviderMode && (
+          <div className="flex items-center gap-2 flex-wrap">
             <button
-              onClick={() => onToggleProviderMode('FOOTBALL_DATA_API')}
-              className="px-4 py-2 bg-slate-900 border border-amber-500/30 hover:border-amber-400 text-amber-300 text-xs font-bold rounded-xl transition-all whitespace-nowrap cursor-pointer hover:bg-slate-800"
+              onClick={() => onNavigateToModule('settings')}
+              className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold rounded-xl transition-all whitespace-nowrap cursor-pointer shadow-md shadow-emerald-500/20 flex items-center gap-1.5"
             >
-              🌐 Cambiar a API Real (Football-Data.org)
+              <span>🔑 Configurar Clave API</span>
             </button>
-          )}
+            {onToggleProviderMode && (
+              <button
+                onClick={() => onToggleProviderMode('FOOTBALL_DATA_API')}
+                className="px-4 py-2 bg-slate-900 border border-amber-500/30 hover:border-amber-400 text-amber-300 text-xs font-bold rounded-xl transition-all whitespace-nowrap cursor-pointer hover:bg-slate-800"
+              >
+                🌐 Cambiar a API Real
+              </button>
+            )}
+          </div>
         </div>
       )}
       {/* Top Banner / Hero Header */}
@@ -87,7 +95,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       </div>
 
       {/* Primary Telemetry KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-slate-900/90 border border-slate-800/90 rounded-xl p-4 space-y-2">
           <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
             <span>Partidos Escaneados</span>
@@ -139,14 +147,14 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 
       {/* Featured Highlighted Match Card */}
       {topValueMatch && (
-        <div className="bg-gradient-to-r from-slate-900 via-emerald-950/20 to-slate-900 border border-emerald-500/30 rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
+        <div className="bg-gradient-to-r from-slate-900 via-emerald-950/20 to-slate-900 border border-emerald-500/30 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center space-x-2 flex-wrap">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping shrink-0" />
               <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
                 Oportunidad Destacada del Día • {topValueMatch.league}
               </span>
-              <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+              <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${
                 topValueMatch.dataOrigin === 'REAL_API' || topValueMatch.odds.origin === 'REAL_API'
                   ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                   : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
@@ -159,35 +167,35 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-center">
             {/* Team vs Team Header */}
-            <div className="md:col-span-2 flex items-center justify-between bg-slate-950/60 border border-slate-800/80 rounded-xl p-4">
-              <div className="flex items-center space-x-3">
-                <img src={topValueMatch.homeTeam.logo} alt={topValueMatch.homeTeam.name} className="w-10 h-10 rounded-full object-cover bg-slate-800" />
-                <div>
-                  <h3 className="font-bold text-slate-100 text-base">{topValueMatch.homeTeam.name}</h3>
+            <div className="lg:col-span-2 flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-950/60 border border-slate-800/80 rounded-xl p-4">
+              <div className="flex items-center space-x-3 w-full sm:w-auto">
+                <img src={topValueMatch.homeTeam.logo} alt={topValueMatch.homeTeam.name} className="w-10 h-10 rounded-full object-cover bg-slate-800 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-bold text-slate-100 text-sm sm:text-base truncate">{topValueMatch.homeTeam.name}</h3>
                   <div className="flex items-center space-x-2 text-xs text-slate-400">
-                    <span>{topValueMatch.homeTeam.positionLabel || (topValueMatch.homeTeam.position ? `Pos #${topValueMatch.homeTeam.position}` : 'Pos. no disponible')}</span>
+                    <span className="truncate">{topValueMatch.homeTeam.positionLabel || (topValueMatch.homeTeam.position ? `Pos #${topValueMatch.homeTeam.position}` : 'Pos. N/A')}</span>
                     <span>•</span>
-                    <span className="text-emerald-400 font-mono">xG {topValueMatch.homeTeam.xGFor}</span>
+                    <span className="text-emerald-400 font-mono shrink-0">xG {topValueMatch.homeTeam.xGFor}</span>
                   </div>
                 </div>
               </div>
 
-              <div className="text-center px-4">
-                <span className="text-xs font-extrabold text-slate-500 uppercase">VS</span>
+              <div className="text-center px-2 shrink-0">
+                <span className="text-xs font-extrabold text-slate-500 uppercase bg-slate-900 px-3 py-1 rounded-full border border-slate-800">VS</span>
               </div>
 
-              <div className="flex items-center space-x-3 text-right">
-                <div>
-                  <h3 className="font-bold text-slate-100 text-base">{topValueMatch.awayTeam.name}</h3>
+              <div className="flex items-center space-x-3 w-full sm:w-auto justify-end">
+                <div className="min-w-0 flex-1 text-right">
+                  <h3 className="font-bold text-slate-100 text-sm sm:text-base truncate">{topValueMatch.awayTeam.name}</h3>
                   <div className="flex items-center justify-end space-x-2 text-xs text-slate-400">
-                    <span className="text-emerald-400 font-mono">xG {topValueMatch.awayTeam.xGFor}</span>
+                    <span className="text-emerald-400 font-mono shrink-0">xG {topValueMatch.awayTeam.xGFor}</span>
                     <span>•</span>
-                    <span>{topValueMatch.awayTeam.positionLabel || (topValueMatch.awayTeam.position ? `Pos #${topValueMatch.awayTeam.position}` : 'Pos. no disponible')}</span>
+                    <span className="truncate">{topValueMatch.awayTeam.positionLabel || (topValueMatch.awayTeam.position ? `Pos #${topValueMatch.awayTeam.position}` : 'Pos. N/A')}</span>
                   </div>
                 </div>
-                <img src={topValueMatch.awayTeam.logo} alt={topValueMatch.awayTeam.name} className="w-10 h-10 rounded-full object-cover bg-slate-800" />
+                <img src={topValueMatch.awayTeam.logo} alt={topValueMatch.awayTeam.name} className="w-10 h-10 rounded-full object-cover bg-slate-800 shrink-0" />
               </div>
             </div>
 
@@ -203,7 +211,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               </div>
               <button
                 onClick={() => onSelectMatchForAnalysis(topValueMatch)}
-                className="w-full flex items-center justify-center space-x-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2 rounded-lg text-xs transition-all cursor-pointer shadow-md shadow-emerald-500/20"
+                className="w-full flex items-center justify-center space-x-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 rounded-lg text-xs transition-all cursor-pointer shadow-md shadow-emerald-500/20"
               >
                 <span>Generar Informe IA</span>
                 <ArrowRight className="w-3.5 h-3.5" />

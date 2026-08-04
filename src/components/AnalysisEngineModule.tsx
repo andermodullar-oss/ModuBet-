@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { MatchFixture, AIAnalysisReport, MarketConfidence } from '../types/index.js';
-import { BrainCircuit, Sparkles, AlertCircle, CheckCircle2, TrendingUp, ShieldAlert, Award, ArrowRight, Zap, RefreshCw, BookmarkPlus, Filter, ShieldCheck, Star, ChevronDown, ChevronUp, BarChart3, Info, Activity, Database, Cpu, FileCheck2, SearchCheck, Shield } from 'lucide-react';
+import { BrainCircuit, Sparkles, AlertCircle, CheckCircle2, TrendingUp, ShieldAlert, Award, ArrowRight, Zap, RefreshCw, BookmarkPlus, Filter, ShieldCheck, Star, ChevronDown, ChevronUp, BarChart3, Info, Activity, Database, Cpu, FileCheck2, SearchCheck, Shield, Brain } from 'lucide-react';
 import { StatisticalConfidenceEngine } from '../services/AnalysisEngine.js';
+import { ExplainableIntelligenceEngine } from '../services/ExplainableIntelligenceEngine.js';
+import { ExplainableReportView } from './ExplainableReportView.js';
 
 interface AnalysisEngineModuleProps {
   matches: MatchFixture[];
@@ -27,6 +29,7 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
   const [conservativeThreshold, setConservativeThreshold] = useState<number>(80);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [showAuditDetails, setShowAuditDetails] = useState<boolean>(false);
+  const [showExplainableModal, setShowExplainableModal] = useState<boolean>(false);
 
   const activeMatch = selectedMatch || (matches.length > 0 ? matches[0] : null);
 
@@ -294,6 +297,100 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
       {/* Generated Analysis Results */}
       {report && (
         <div className="space-y-6">
+          {/* 1. TOP HERO DECISION HIERARCHY CARD (DECISION PRINCIPAL) */}
+          <div className={`border-2 rounded-2xl p-6 space-y-4 shadow-2xl relative overflow-hidden transition-all ${
+            report.whyNotBet?.isBetRecommended
+              ? 'bg-emerald-950/20 border-emerald-500/50 shadow-emerald-500/10'
+              : 'bg-slate-900 border-amber-500/40 shadow-amber-500/5'
+          }`}>
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 border-b border-slate-800/80 pb-5">
+              {/* Left: Final Decision Status & Main Reason */}
+              <div className="flex items-start space-x-4 flex-1">
+                <div className={`px-4 py-3 rounded-2xl font-black text-sm tracking-wider uppercase font-mono shadow-lg flex items-center space-x-2 flex-shrink-0 ${
+                  report.whyNotBet?.isBetRecommended
+                    ? 'bg-emerald-500 text-slate-950 shadow-emerald-500/20'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                }`}>
+                  {report.whyNotBet?.isBetRecommended ? (
+                    <>
+                      <CheckCircle2 className="w-5 h-5 text-slate-950" />
+                      <span>DECISIÓN FINAL: BET</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldAlert className="w-5 h-5 text-amber-400" />
+                      <span>DECISIÓN FINAL: NO BET</span>
+                    </>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="text-[10px] uppercase font-extrabold tracking-widest text-slate-400 font-mono">
+                    Dictamen Ejecutivo del Sistema
+                  </div>
+                  <h2 className="text-base font-extrabold text-slate-100 leading-snug">
+                    {report.whyNotBet?.primaryReason || 'Análisis Cuantitativo Completo Registrado'}
+                  </h2>
+                  {report.topOpportunity && report.whyNotBet?.isBetRecommended && (
+                    <p className="text-xs text-emerald-400 font-semibold flex items-center gap-1.5 pt-0.5">
+                      <Sparkles className="w-3.5 h-3.5 fill-emerald-400" />
+                      <span>Mercado Validado: <strong>{report.topOpportunity.marketName}</strong> (@{report.topOpportunity.odds}) • EV: +{report.topOpportunity.expectedValue}% • Stake: {report.topOpportunity.kellyStake}</span>
+                    </p>
+                  )}
+                  {!report.whyNotBet?.isBetRecommended && (
+                    <p className="text-xs text-amber-400/90 font-medium pt-0.5">
+                      Estado de Riesgo: <strong className="font-mono">{
+                        (report.dqi?.score || 100) < 60 ? 'INSUFFICIENT DATA' :
+                        !report.whyNotBet?.isBetRecommended ? 'NO BET (Criterio de Invalidez Cuantitativa)' :
+                        'NOT VALIDATED'
+                      }</strong>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Right: Explicitly Separated Metric Indicators */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-right font-mono text-xs flex-shrink-0">
+                {/* 1. Model Confidence Score */}
+                <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-xl space-y-0.5">
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block font-sans">Confianza Modelo</span>
+                  <span className="font-extrabold text-emerald-400 text-sm">{report.overallModelConfidence || 85}%</span>
+                </div>
+
+                {/* 2. ModuBet Proprietary Score */}
+                <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-xl space-y-0.5">
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block font-sans">Score ModuBet</span>
+                  <span className="font-extrabold text-cyan-400 text-sm">{report.moduBetScore?.score || 80}/100</span>
+                </div>
+
+                {/* 3. Decision Threshold */}
+                <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-xl space-y-0.5">
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block font-sans">Umbral Decisión</span>
+                  <span className="font-extrabold text-amber-400 text-sm">&ge;{conservativeThreshold}%</span>
+                </div>
+
+                {/* 4. Data Quality Index */}
+                <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-xl space-y-0.5">
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block font-sans">Calidad Datos (DQI)</span>
+                  <span className="font-extrabold text-slate-200 text-sm">{report.dqi?.score || report.overallDataQuality || 85}/100</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Explainable AI Engine Phase 7 Trigger */}
+            {report.topOpportunity && activeMatch && (
+              <div className="pt-3 border-t border-slate-800/80 flex justify-end">
+                <button
+                  onClick={() => setShowExplainableModal(true)}
+                  className="bg-slate-950 hover:bg-slate-800 text-emerald-400 border border-emerald-500/40 font-bold px-4 py-2 rounded-xl text-xs flex items-center space-x-2 transition-all cursor-pointer shadow-lg"
+                >
+                  <Brain className="w-4 h-4 text-emerald-400" />
+                  <span>Ver Informe de Inteligencia Explicable (Fase 7)</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* DQI & MODEL CONFIDENCE DUAL INDICATOR BANNER */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-4">
@@ -560,10 +657,10 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
                         <div className="flex items-center justify-between text-[11px] font-mono bg-slate-900 p-2 rounded-lg border border-slate-800">
                           <span className="text-slate-400 font-sans">Categoría de Riesgo:</span>
                           <span className={`font-bold px-2 py-0.5 rounded ${
-                            report.topOpportunity.riskTier === 'ULTRA_SEGURO' ? 'bg-emerald-500/20 text-emerald-400' :
+                            report.topOpportunity.riskTier === 'RIESGO_CONTROLADO' ? 'bg-emerald-500/20 text-emerald-400' :
                             report.topOpportunity.riskTier === 'RIESGO_BAJO' ? 'bg-cyan-500/20 text-cyan-400' :
                             report.topOpportunity.riskTier === 'RIESGO_MEDIO' ? 'bg-amber-500/20 text-amber-400' :
-                            'bg-red-500/20 text-red-400'
+                            'bg-slate-800 text-slate-400'
                           }`}>
                             {report.topOpportunity.riskTier.replace('_', ' ')}
                           </span>
@@ -1115,12 +1212,12 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
                         <div className="text-right">
                           <div className="text-[10px] text-slate-500 uppercase font-semibold">Nivel de Riesgo</div>
                           <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${
-                            market.riskTier === 'ULTRA_SEGURO' || market.riskTier === 'RIESGO_CONTROLADO' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' :
+                            market.riskTier === 'RIESGO_CONTROLADO' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' :
                             market.riskTier === 'RIESGO_BAJO' ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30' :
                             market.riskTier === 'RIESGO_MEDIO' ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' :
-                            'bg-red-500/20 text-red-400 border border-red-500/30'
+                            'bg-slate-800 text-slate-400 border border-slate-700'
                           }`}>
-                            {market.riskTier === 'ULTRA_SEGURO' ? 'RIESGO CONTROLADO' : market.riskTier.replace('_', ' ')}
+                            {market.riskTier.replace('_', ' ')}
                           </span>
                         </div>
 
@@ -1263,6 +1360,26 @@ export const AnalysisEngineModule: React.FC<AnalysisEngineModuleProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Phase 7 Explainable Decision Report Modal */}
+      {showExplainableModal && report?.topOpportunity && activeMatch && (
+        <ExplainableReportView
+          report={ExplainableIntelligenceEngine.generateReport(
+            report.topOpportunity,
+            activeMatch,
+            report.dqi || {
+              score: report.overallDataQuality || 85,
+              level: 'EXCELLENT',
+              breakdown: { completeness: 90, sampleSize: 85, recency: 90, leagueReliability: 95 },
+              limitingFactors: []
+            },
+            report.whyNotBet || { isBetRecommended: true, primaryReason: '', detailedFactors: [] },
+            report.marketRankings || [report.topOpportunity],
+            report.eliteOpportunityScore || 85
+          )}
+          onClose={() => setShowExplainableModal(false)}
+        />
       )}
     </div>
   );

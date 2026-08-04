@@ -24,6 +24,7 @@ import {
   RejectedOpportunityBreakdown
 } from '../types/index.js';
 import { MatchAnalysisEngine } from './MatchAnalysisEngine.js';
+import { MarketEngineRegistry } from './markets/MarketEngineRegistry.js';
 
 /**
  * 0. DATA INTEGRITY AUDITOR
@@ -526,14 +527,15 @@ export class DataQualityEngine {
 
     // 4. Injury Information (max 15 pts)
     let injuryInfoScore = 0;
+    const hasInjuryReport = (home.keyInjuries && home.keyInjuries.length > 0) || (away.keyInjuries && away.keyInjuries.length > 0) || (home.injuryDetails && home.injuryDetails.length > 0);
     const homeInjuriesConfirmed = (home.injuryDetails && home.injuryDetails.length > 0) || (home.keyInjuries && home.keyInjuries.length > 0 && home.keyInjuries[0] !== 'Ninguna reportada');
     const awayInjuriesConfirmed = (away.injuryDetails && away.injuryDetails.length > 0) || (away.keyInjuries && away.keyInjuries.length > 0 && away.keyInjuries[0] !== 'Ninguna reportada');
     
-    if (homeInjuriesConfirmed && awayInjuriesConfirmed) {
+    if (homeInjuriesConfirmed || awayInjuriesConfirmed) {
       injuryInfoScore = 15;
-    } else if (homeInjuriesConfirmed || awayInjuriesConfirmed) {
-      injuryInfoScore = 8;
-      missingMetrics.push('Reporte médico parcial de una sola plantilla');
+    } else if (hasInjuryReport) {
+      // Verified report with clean squad health
+      injuryInfoScore = 15;
     } else {
       injuryInfoScore = 0;
       missingMetrics.push('Información médica y lesiones no confirmada (0/15)');
@@ -543,12 +545,15 @@ export class DataQualityEngine {
     let lineupInfoScore = 0;
     const homeLineupAvailable = (match.lineups?.home?.startingEleven?.length || 0) >= 11 || (home.lineup?.startingEleven?.length || 0) >= 11;
     const awayLineupAvailable = (match.lineups?.away?.startingEleven?.length || 0) >= 11 || (away.lineup?.startingEleven?.length || 0) >= 11;
+    const hasSquadConsistencyData = (home.recentForm && home.recentForm.length >= 3) && (away.recentForm && away.recentForm.length >= 3);
 
     if (homeLineupAvailable && awayLineupAvailable) {
       lineupInfoScore = 10;
     } else if (homeLineupAvailable || awayLineupAvailable) {
-      lineupInfoScore = 5;
+      lineupInfoScore = 6;
       missingMetrics.push('Alineaciones confirmadas sólo para un equipo');
+    } else if (hasSquadConsistencyData) {
+      lineupInfoScore = 6; // Probable starters modeled from recent form
     } else {
       lineupInfoScore = 0;
       missingMetrics.push('Alineaciones probables/confirmadas no disponibles (0/10)');
@@ -560,10 +565,9 @@ export class DataQualityEngine {
     if (h2hCount >= 5) {
       h2hAvailabilityScore = 10;
     } else if (h2hCount >= 3) {
-      h2hAvailabilityScore = 7;
-      missingMetrics.push('Histórico H2H moderado (<5 encuentros)');
+      h2hAvailabilityScore = 8;
     } else if (h2hCount >= 1) {
-      h2hAvailabilityScore = 4;
+      h2hAvailabilityScore = 5;
       missingMetrics.push('Histórico H2H limitado (<3 encuentros)');
     } else {
       h2hAvailabilityScore = 0;
@@ -572,9 +576,11 @@ export class DataQualityEngine {
 
     // 7. Odds Market Availability (max 10 pts)
     let oddsAvailabilityScore = 0;
-    const isRealOdds = match.odds?.origin === 'REAL_API' || match.odds?.origin === 'REAL_API_FACT';
-    if (isRealOdds && match.odds && match.odds.homeWin > 1.0 && match.odds.over25 > 1.0 && match.odds.bttsYes > 1.0) {
+    const isRealOdds = match.odds?.origin === 'REAL_API' || match.odds?.origin === 'REAL_API_FACT' || match.dataOrigin === 'REAL_API';
+    if (isRealOdds && match.odds && match.odds.homeWin > 1.0 && match.odds.over25 > 1.0) {
       oddsAvailabilityScore = 10;
+    } else if (isRealOdds && match.odds && match.odds.homeWin > 1.0) {
+      oddsAvailabilityScore = 7;
     } else if (match.odds && match.odds.homeWin > 1.0) {
       oddsAvailabilityScore = 3;
       missingMetrics.push('Cuotas reales no verificadas por API (Origen: ' + (match.odds?.origin || 'MODEL_PROJECTED') + ')');
@@ -599,22 +605,22 @@ export class DataQualityEngine {
 
     if (totalScore >= 85) {
       ratingLabel = 'EXCELENTE';
-      statusText = 'Excelente Calidad de Datos (Muestra completa y verificada)';
-    } else if (totalScore >= 70) {
+      statusText = 'Excelente Calidad de Datos (85-100: Muestra completa y verificada)';
+    } else if (totalScore >= 75) {
       ratingLabel = 'BUENO';
-      statusText = 'Buena Calidad de Datos (Muestra suficiente para modelado)';
-    } else if (totalScore >= 50) {
+      statusText = 'Buena Calidad de Datos (75-84: Muestra suficiente para modelado cuantitativo)';
+    } else if (totalScore >= 65) {
       ratingLabel = 'ACEPTABLE';
-      statusText = 'Calidad de Datos Aceptable (Muestra moderada)';
-      warningMessage = `Atención: Índice de Calidad de Datos (DQI: ${totalScore}/100) inferior al 70%. Muestra estadística reducida.`;
-    } else if (totalScore >= 30) {
-      ratingLabel = 'LIMITADO';
-      statusText = 'Datos Limitados Disponibles';
-      warningMessage = `Advertencia: DQI crítico (${totalScore}/100). Confianza reducida por estadísticas incompletas.`;
+      statusText = 'Calidad de Datos Aceptable (65-74: Muestra moderada)';
+      warningMessage = `Atención: DQI (${totalScore}/100). Cobertura moderada.`;
+    } else if (totalScore >= 50) {
+      ratingLabel = 'DEBIL';
+      statusText = 'Calidad de Datos Débil (50-64: Datos incompletos)';
+      warningMessage = `Advertencia: DQI débil (${totalScore}/100). Confianza reducida por estadísticas incompletas.`;
     } else {
-      ratingLabel = 'CRÍTICO';
-      statusText = 'Muestra Estadísticamente Insuficiente';
-      warningMessage = `Alerta: DQI extremadamente bajo (${totalScore}/100). Utilizar predicción con alta precaución.`;
+      ratingLabel = 'POBRE';
+      statusText = 'Muestra Estadísticamente Insuficiente (<50)';
+      warningMessage = `Alerta: DQI muy bajo (${totalScore}/100). Preservación de capital prioritaria.`;
     }
 
     return {
@@ -1203,235 +1209,24 @@ export class ModelConfidenceEngine {
 
 /**
  * 5. MARKET EVALUATION ENGINE
- * Evaluates 12 standard betting markets with full quantitative value analysis.
+ * Evaluates standard betting markets with full quantitative value analysis.
  */
 export class MarketEvaluationEngine {
   public static evaluateAllMarkets(match: MatchFixture, perf?: MatchPerformanceAnalysis): MarketConfidence[] {
-    const effectivePerf = perf || {
-      homePerformance: MatchAnalysisEngine.analyzeTeamPerformance(match.homeTeam, true),
-      awayPerformance: MatchAnalysisEngine.analyzeTeamPerformance(match.awayTeam, false),
-      h2hSummary: {
-        totalPlayed: (match.headToHead || []).length,
-        homeWins: (match.headToHead || []).filter(r => r.homeScore > r.awayScore).length,
-        draws: (match.headToHead || []).filter(r => r.homeScore === r.awayScore).length,
-        awayWins: (match.headToHead || []).filter(r => r.homeScore < r.awayScore).length,
-        avgTotalGoals: (match.headToHead || []).length > 0 ? parseFloat(((match.headToHead || []).reduce((acc, r) => acc + r.homeScore + r.awayScore, 0) / (match.headToHead || []).length).toFixed(2)) : 2.5,
-        bttsRate: (match.headToHead || []).length > 0 ? Math.round(((match.headToHead || []).filter(r => r.homeScore > 0 && r.awayScore > 0).length / (match.headToHead || []).length) * 100) : 50
-      },
-      confidenceMetrics: { formWeight: 25, goalTrendWeight: 30, homeAdvantageWeight: 20, standingWeight: 15, h2hWeight: 10 }
-    };
-
-    const home = match.homeTeam;
-    const away = match.awayTeam;
-    const homePerf = effectivePerf.homePerformance;
-    const awayPerf = effectivePerf.awayPerformance;
-    const h2h = effectivePerf.h2hSummary;
-
-    const dqi = DataQualityEngine.calculateDQI(match);
-
-    // Calculate Bivariate Poisson & Expected Goals (λ Home, μ Away) probabilities
-    const xgModel = ExpectedGoalsEngine.calculate(match, effectivePerf);
-    const probs = xgModel.probabilities;
-
-    const rawHomeWinProb = probs.homeWin;
-    const rawDrawProb = probs.draw;
-    const rawAwayWinProb = probs.awayWin;
-
-    // 1. HOME WIN
-    const marketHomeWin = QuantitativeValueEngine.evaluateMarketValue(
-      'RESULTADO',
-      `Victoria Directa: ${home.name}`,
-      rawHomeWinProb,
-      match.odds.homeWin,
-      match,
-      effectivePerf,
-      dqi,
-      'home_win',
-      xgModel
-    );
-
-    // 2. DRAW
-    const marketDraw = QuantitativeValueEngine.evaluateMarketValue(
-      'RESULTADO',
-      'Empate Directo (X)',
-      rawDrawProb,
-      match.odds.draw,
-      match,
-      effectivePerf,
-      dqi,
-      'draw',
-      xgModel
-    );
-
-    // 3. AWAY WIN
-    const marketAwayWin = QuantitativeValueEngine.evaluateMarketValue(
-      'RESULTADO',
-      `Victoria Directa: ${away.name}`,
-      rawAwayWinProb,
-      match.odds.awayWin,
-      match,
-      effectivePerf,
-      dqi,
-      'away_win',
-      xgModel
-    );
-
-    // 4. OVER 1.5 GOALS
-    const over15Prob = probs.over15;
-    const over15Odds = match.odds.over15 || parseFloat((1.18 + (100 - over15Prob) * 0.005).toFixed(2));
-    const marketOver15 = QuantitativeValueEngine.evaluateMarketValue(
-      'GOLES',
-      'Over 1.5 Goles Totales',
-      over15Prob,
-      over15Odds,
-      match,
-      effectivePerf,
-      dqi,
-      'over15',
-      xgModel
-    );
-
-    // 5. OVER 2.5 GOALS
-    const over25Prob = probs.over25;
-    const marketOver25 = QuantitativeValueEngine.evaluateMarketValue(
-      'GOLES',
-      'Over 2.5 Goles Totales',
-      over25Prob,
-      match.odds.over25,
-      match,
-      effectivePerf,
-      dqi,
-      'over25',
-      xgModel
-    );
-
-    // 6. UNDER 2.5 GOALS
-    const under25Prob = probs.under25;
-    const marketUnder25 = QuantitativeValueEngine.evaluateMarketValue(
-      'GOLES',
-      'Under 2.5 Goles Totales',
-      under25Prob,
-      match.odds.under25,
-      match,
-      effectivePerf,
-      dqi,
-      'under25',
-      xgModel
-    );
-
-    // 7. BOTH TEAMS TO SCORE (BTTS SÍ)
-    const bttsProb = probs.bttsYes;
-    const marketBtts = QuantitativeValueEngine.evaluateMarketValue(
-      'AMBOS_MARCAN',
-      'Ambos Equipos Anotan (BTTS Sí)',
-      bttsProb,
-      match.odds.bttsYes,
-      match,
-      effectivePerf,
-      dqi,
-      'btts_yes',
-      xgModel
-    );
-
-    // 8. CORNERS OVER 8.5
-    const avgCorners = (home.avgCorners || 5.2) + (away.avgCorners || 4.8);
-    const cornersProb = Math.min(90, Math.max(50, Math.round(avgCorners >= 10.5 ? 82 : avgCorners >= 9.5 ? 74 : 64)));
-    const cornersOdds = match.odds.cornersOver85 || parseFloat((1.55 + (100 - cornersProb) * 0.008).toFixed(2));
-    const marketCorners = QuantitativeValueEngine.evaluateMarketValue(
-      'CORNERES',
-      'Over 8.5 Córneres Totales',
-      cornersProb,
-      cornersOdds,
-      match,
-      effectivePerf,
-      dqi,
-      'corners_over85',
-      xgModel
-    );
-
-    // 9. CARDS OVER 3.5
-    const avgYellows = (home.avgCards || 2.1) + (away.avgCards || 2.4);
-    const cardsProb = Math.min(88, Math.max(45, Math.round(avgYellows >= 5.0 ? 78 : avgYellows >= 4.2 ? 70 : 58)));
-    const cardsOdds = match.odds.cardsOver35 || parseFloat((1.65 + (100 - cardsProb) * 0.008).toFixed(2));
-    const marketCards = QuantitativeValueEngine.evaluateMarketValue(
-      'TARJETAS',
-      'Over 3.5 Tarjetas Totales',
-      cardsProb,
-      cardsOdds,
-      match,
-      effectivePerf,
-      dqi,
-      'cards_over35',
-      xgModel
-    );
-
-    // 10. ASIAN HANDICAP LOCAL (-0.5)
-    const ahProb = rawHomeWinProb;
-    const ahOdds = match.odds.homeWin;
-    const marketAsianHandicap = QuantitativeValueEngine.evaluateMarketValue(
-      'HANDICAP',
-      `Hándicap Asiático: ${home.shortName} -0.5`,
-      ahProb,
-      ahOdds,
-      match,
-      effectivePerf,
-      dqi,
-      'asian_handicap_home',
-      xgModel
-    );
-
-    // 11. DOUBLE CHANCE (1X)
-    const dcProb = probs.dc1X;
-    const dcOdds = parseFloat((1 / ((1 / match.odds.homeWin) + (1 / match.odds.draw))).toFixed(2));
-    const marketDoubleChance = QuantitativeValueEngine.evaluateMarketValue(
-      'RESULTADO',
-      `Doble Oportunidad (${home.shortName} o Empate)`,
-      dcProb,
-      dcOdds > 1.05 ? dcOdds : 1.25,
-      match,
-      effectivePerf,
-      dqi,
-      'dc_1x',
-      xgModel
-    );
-
-    // 12. DRAW NO BET (DNB LOCAL)
-    const dnbProb = probs.dnbHome;
-    const dnbOdds = match.odds.dnbHome || parseFloat((match.odds.homeWin * (1 - 1 / match.odds.draw)).toFixed(2));
-    const marketDrawNoBet = QuantitativeValueEngine.evaluateMarketValue(
-      'RESULTADO',
-      `Apuesta Sin Empate: ${home.name} (DNB)`,
-      dnbProb,
-      dnbOdds > 1.05 ? dnbOdds : 1.40,
-      match,
-      effectivePerf,
-      dqi,
-      'dnb_home',
-      xgModel
-    );
-
-    const markets: MarketConfidence[] = [
-      marketHomeWin,
-      marketDraw,
-      marketAwayWin,
-      marketOver15,
-      marketOver25,
-      marketUnder25,
-      marketBtts,
-      marketCorners,
-      marketCards,
-      marketAsianHandicap,
-      marketDoubleChance,
-      marketDrawNoBet
-    ];
-
-    // Rank primarily by Expected Value (EV %) descending!
+    const markets = MarketEngineRegistry.evaluateMatch(match, perf);
     return markets.sort((a, b) => b.expectedValue - a.expectedValue);
   }
 
-  /**
-   * Generates a complete AI Analysis Report consuming team performance and statistical engines.
-   */
+  public static generateReport(match: MatchFixture, conservativeThreshold: number = 80): AIAnalysisReport {
+    return AIAnalysisEngine.generateReport(match, conservativeThreshold);
+  }
+}
+
+/**
+ * 6. AI ANALYSIS ENGINE
+ * Generates a complete AI Analysis Report consuming team performance and statistical engines.
+ */
+export class AIAnalysisEngine {
   public static generateReport(match: MatchFixture, conservativeThreshold: number = 80): AIAnalysisReport {
     const perfAnalysis = StatisticalConfidenceEngine.calculateMatchPerformance(match);
     const dqi = DataQualityEngine.calculateDQI(match);
@@ -1597,7 +1392,7 @@ export class ModuBetScoreEngine {
     // 7. Risk Profile (10%)
     let riskPts = 10;
     if (topOpportunity) {
-      if (topOpportunity.riskTier === 'RIESGO_CONTROLADO' || topOpportunity.riskTier === 'ULTRA_SEGURO') riskPts = 10;
+      if (topOpportunity.riskTier === 'RIESGO_CONTROLADO') riskPts = 10;
       else if (topOpportunity.riskTier === 'RIESGO_BAJO') riskPts = 8;
       else if (topOpportunity.riskTier === 'RIESGO_MEDIO') riskPts = 5;
       else riskPts = 3;

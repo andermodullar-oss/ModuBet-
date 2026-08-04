@@ -8,7 +8,11 @@ import { HistoryModule } from './components/HistoryModule.js';
 import { AccuracyModule } from './components/AccuracyModule.js';
 import { SettingsModule } from './components/SettingsModule.js';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel.js';
+import { NoBetEngineView } from './components/NoBetEngineView.js';
 import { MatchFixture, AccuracyStats, SystemSettings, HistoryItem, AIAnalysisReport } from './types/index.js';
+import { NoBetIntelligenceEngine } from './services/NoBetIntelligenceEngine.js';
+import { MarketEngineRegistry } from './services/markets/MarketEngineRegistry.js';
+import { DataQualityEngine } from './services/AnalysisEngine.js';
 
 export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleType>('dashboard');
@@ -110,6 +114,18 @@ export default function App() {
     }
   };
 
+  const handleRefreshFixtures = async () => {
+    try {
+      const fixturesRes = await fetch('/api/fixtures').then(res => res.json());
+      if (fixturesRes.matches) {
+        setMatches(fixturesRes.matches);
+        setSelectedMatch(fixturesRes.matches.length > 0 ? fixturesRes.matches[0] : null);
+      }
+    } catch (err) {
+      console.error('Error refreshing fixtures:', err);
+    }
+  };
+
   const handleUpdateSettings = async (newSettings: SystemSettings) => {
     const dataProviderChanged = newSettings.dataProvider !== settings.dataProvider;
     setSettings(newSettings);
@@ -120,11 +136,7 @@ export default function App() {
         body: JSON.stringify(newSettings)
       });
       if (dataProviderChanged) {
-        const fixturesRes = await fetch('/api/fixtures').then(res => res.json());
-        if (fixturesRes.matches) {
-          setMatches(fixturesRes.matches);
-          setSelectedMatch(fixturesRes.matches.length > 0 ? fixturesRes.matches[0] : null);
-        }
+        await handleRefreshFixtures();
       }
     } catch (err) {
       console.error('Error updating settings:', err);
@@ -151,14 +163,26 @@ export default function App() {
               Live Scanner: <span className="text-white font-mono uppercase font-bold">{matches.length} Matches Activos</span>
             </span>
 
-            {/* Provider Mode Badge */}
-            <span className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full border uppercase tracking-wider flex items-center space-x-1 ${
-              settings.dataProvider === 'SIMULATED_PRO'
-                ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-            }`}>
+            {/* Provider Mode Badge & Quick API Configuration Link */}
+            <button
+              onClick={() => setActiveModule('settings')}
+              title="Haz clic para abrir Configuración de API Football-Data.org"
+              className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full border uppercase tracking-wider flex items-center space-x-1 cursor-pointer hover:scale-105 transition-all ${
+                settings.dataProvider === 'SIMULATED_PRO'
+                  ? 'bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20'
+                  : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
+              }`}
+            >
               <span>{settings.dataProvider === 'SIMULATED_PRO' ? '⚡ MODO DEMO ACTIVO' : '🌐 PROVEEDOR REAL API'}</span>
-            </span>
+            </button>
+
+            <button
+              onClick={() => setActiveModule('settings')}
+              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[10px] font-bold rounded-full uppercase tracking-wider transition-all flex items-center gap-1 cursor-pointer"
+              title="Configurar clave API de Football-Data.org"
+            >
+              <span>⚙️ Configurar API</span>
+            </button>
           </div>
           <div className="flex items-center gap-4">
             <div className="text-xs text-slate-400">
@@ -174,7 +198,7 @@ export default function App() {
         </header>
 
         {/* Content Container */}
-        <div className="flex-1 p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl w-full mx-auto">
+        <div className="flex-1 p-3 sm:p-6 lg:p-8 pb-24 md:pb-8 space-y-6 max-w-7xl w-full mx-auto min-w-0 overflow-x-hidden">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-24 space-y-4">
               <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
@@ -201,6 +225,16 @@ export default function App() {
                   onToggleProviderMode={handleToggleProviderMode}
                 />
               )}
+
+              {activeModule === 'nobet' && (() => {
+                const evaluations = matches.map(m => {
+                  const dqi = DataQualityEngine.calculateDQI(m);
+                  const marketResults = MarketEngineRegistry.evaluateMatch(m);
+                  return NoBetIntelligenceEngine.evaluateMatch(m, marketResults, dqi);
+                });
+                const dailyReport = NoBetIntelligenceEngine.evaluateDailySlate(evaluations);
+                return <NoBetEngineView evaluations={evaluations} dailyReport={dailyReport} />;
+              })()}
 
               {activeModule === 'analysis' && (
                 <AnalysisEngineModule
@@ -233,6 +267,7 @@ export default function App() {
                 <SettingsModule
                   settings={settings}
                   onUpdateSettings={handleUpdateSettings}
+                  onRefreshFixtures={handleRefreshFixtures}
                 />
               )}
             </>

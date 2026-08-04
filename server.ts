@@ -13,6 +13,8 @@ import { WeatherProvider } from './src/services/providers/WeatherProvider.js';
 import { RefereeProvider } from './src/services/providers/RefereeProvider.js';
 import { xGProvider } from './src/services/providers/xGProvider.js';
 import { MarketEvaluationEngine, StatisticalConfidenceEngine, DataIntegrityAuditor, DataQualityEngine, ModuBetScoreEngine, WhyNotBetEngine } from './src/services/AnalysisEngine.js';
+import { PROJECT_VERSION, ARCHITECTURE_VERSION } from './src/constants/version.js';
+import { architectureIntegrityChecker } from './src/services/ArchitectureIntegrityChecker.js';
 
 const app = express();
 const PORT = 3000;
@@ -93,7 +95,18 @@ let systemSettings: SystemSettings = {
 
 // API Endpoints
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', service: 'ModuBet IA Market Evaluator API', timestamp: new Date().toISOString() });
+  res.json({
+    status: 'ok',
+    service: 'ModuBet IA Market Evaluator API',
+    projectVersion: PROJECT_VERSION,
+    architectureVersion: ARCHITECTURE_VERSION,
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/api/architecture-integrity', (req, res) => {
+  const auditReport = architectureIntegrityChecker.performIntegrityAudit();
+  res.json(auditReport);
 });
 
 // Get Matches
@@ -105,8 +118,23 @@ app.get('/api/fixtures', async (req, res) => {
     matches = matches.filter(m => m.status === status);
   }
 
-  const isReal = matches.some(m => m.dataOrigin === 'REAL_API');
-  console.log(`[ModuBet IA] DATA SOURCE -> ${isReal ? 'API REAL' : 'SIMULATED FALLBACK'} (${matches.length} partidos disponibles)`);
+  const providerMode = footballDataService.getProviderMode();
+  if (providerMode === 'FOOTBALL_DATA_API') {
+    const nonRealMatches = matches.filter(m => m.dataOrigin !== 'REAL_API');
+    if (nonRealMatches.length > 0) {
+      console.warn(`[ModuBet IA Protection] BLOCKED ${nonRealMatches.length} NON REAL FIXTURE(S) IN PRODUCTION ROUTE /api/fixtures`);
+      matches = matches.filter(m => m.dataOrigin === 'REAL_API');
+    }
+  }
+
+  const dsStatus = footballDataService.getDataSourceStatus();
+  console.log('================ PIPELINE DIAGNOSTIC LOG ================');
+  console.log(`Provider: ${dsStatus.providerName}`);
+  console.log(`Response status: ${dsStatus.lastFetchStatus?.message || 'Attempted'}`);
+  console.log(`Fixtures received: ${matches.length}`);
+  console.log(`First fixture example: ${matches.length > 0 ? `${matches[0].id} (${matches[0].homeTeam.name} vs ${matches[0].awayTeam.name})` : 'None (0 fixtures)'}`);
+  console.log(`Data origin: ${matches.length > 0 ? matches[0].dataOrigin : 'N/A'}`);
+  console.log('==========================================================');
 
   res.json({ matches, total: matches.length });
 });
@@ -115,7 +143,7 @@ app.get('/api/fixtures', async (req, res) => {
 app.get('/api/fixtures/:id', async (req, res) => {
   const match = await footballDataService.getMatchById(req.params.id);
   if (!match) {
-    return res.status(404).json({ error: 'Match not found' });
+    return res.status(404).json({ error: 'Match not found or blocked in Production Mode' });
   }
   res.json(match);
 });
@@ -161,6 +189,12 @@ app.post('/api/analyze', async (req, res) => {
     if (!rawMatch) {
       console.log('[STEP 2.1] Match not found in FootballDataService cache');
       return res.status(404).json({ error: 'Match not found for AI analysis' });
+    }
+
+    const providerMode = footballDataService.getProviderMode();
+    if (providerMode === 'FOOTBALL_DATA_API' && rawMatch.dataOrigin !== 'REAL_API') {
+      console.warn(`[ModuBet IA Protection] BLOCKED NON REAL FIXTURE IN /api/analyze: ${rawMatch.id} (dataOrigin: ${rawMatch.dataOrigin})`);
+      return res.status(403).json({ error: 'BLOCKED NON REAL FIXTURE IN PRODUCTION. Demo fixtures are prohibited in Production Mode.' });
     }
 
     console.log(`[STEP 2.2] Enriching match via MultiSourceEngine...`);
@@ -392,6 +426,68 @@ app.post('/api/provider-mode', (req, res) => {
   return res.status(400).json({ error: 'Invalid provider mode. Must be SIMULATED_PRO or FOOTBALL_DATA_API' });
 });
 
+// API Key Secure Configuration Routes
+app.get('/api/config/key-status', (req, res) => {
+  const maskedKey = footballDataService.getMaskedApiKey();
+  const dsStatus = footballDataService.getDataSourceStatus();
+  res.json({
+    apiConfigured: dsStatus.apiConfigured,
+    maskedKey,
+    providerMode: footballDataService.getProviderMode(),
+    lastFetchStatus: dsStatus.lastFetchStatus
+  });
+});
+
+app.post('/api/config/key', async (req, res) => {
+  try {
+    const { apiKey } = req.body;
+    if (typeof apiKey !== 'string') {
+      return res.status(400).json({ error: 'apiKey string field is required' });
+    }
+    
+    footballDataService.setApiKey(apiKey);
+    const testResult = await footballDataService.testConnection();
+    
+    console.log(`[ModuBet API Config] API key updated. Connection Test Status: ${testResult.status} | HTTP: ${testResult.httpStatus} | Fixtures: ${testResult.fixturesCount}`);
+    
+    return res.json({
+      success: testResult.status === 'CONNECTED',
+      ...testResult
+    });
+  } catch (err: any) {
+    console.error('[ModuBet API Config Error]', err);
+    return res.status(500).json({
+      success: false,
+      status: 'API_ERROR',
+      httpStatus: 500,
+      message: err.message || 'Error processing API key configuration',
+      fixturesCount: 0,
+      dataOrigin: 'NONE',
+      maskedKey: footballDataService.getMaskedApiKey()
+    });
+  }
+});
+
+app.post('/api/config/test-key', async (req, res) => {
+  try {
+    const testResult = await footballDataService.testConnection();
+    return res.json({
+      success: testResult.status === 'CONNECTED',
+      ...testResult
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      status: 'API_ERROR',
+      httpStatus: 500,
+      message: err.message || 'Error testing API key connection',
+      fixturesCount: 0,
+      dataOrigin: 'NONE',
+      maskedKey: footballDataService.getMaskedApiKey()
+    });
+  }
+});
+
 // Boot Server with Vite Middleware or Production Static Serve
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
@@ -409,7 +505,10 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ModuBet IA Market Evaluator Server running on http://0.0.0.0:${PORT}`);
+    console.log(`ModuBet IA Market Evaluator Server v${PROJECT_VERSION} (${ARCHITECTURE_VERSION}) running on http://0.0.0.0:${PORT}`);
+    const dsStatus = footballDataService.getDataSourceStatus();
+    console.log(`[Startup Diagnostics] Football-Data.org API: ${dsStatus.apiConfigured ? 'CONNECTED' : 'MISSING KEY'}`);
+    architectureIntegrityChecker.performIntegrityAudit();
   });
 }
 

@@ -266,7 +266,7 @@ export interface XaiExplanation {
 
 export interface DataQualityIndex {
   score: number; // 0 - 100
-  ratingLabel: 'EXCELENTE' | 'BUENO' | 'ACEPTABLE' | 'LIMITADO' | 'CRÍTICO';
+  ratingLabel: 'EXCELENTE' | 'BUENO' | 'ACEPTABLE' | 'DEBIL' | 'POBRE' | 'LIMITADO' | 'CRÍTICO';
   statusText: string;
   warningMessage?: string | null;
   breakdown: {
@@ -303,16 +303,18 @@ export interface ModelConfidenceBreakdown {
   explanationText: string;
 }
 
+export type MarketCategory = 'RESULTADO' | 'GOLES' | 'AMBOS_MARCAN' | 'EQUIPO_GOLES' | 'CORNERES' | 'TARJETAS' | 'HANDICAP';
+
 export interface MarketConfidence {
   id: string;
-  category: 'RESULTADO' | 'GOLES' | 'AMBOS_MARCAN' | 'EQUIPO_GOLES' | 'CORNERES' | 'TARJETAS' | 'HANDICAP';
+  category: MarketCategory;
   marketName: string;
   confidenceScore: number; // 0 - 100
   starRating: number; // 1 to 5 stars
   odds: number; // Bookmaker Odds
   fairOdds: number; // Fair Odds = 1 / Probability
   valueEdge: number; // (Bookmaker Odds / Fair Odds - 1) * 100
-  riskTier: 'ULTRA_SEGURO' | 'RIESGO_CONTROLADO' | 'RIESGO_BAJO' | 'RIESGO_MEDIO' | 'RIESGO_ALTO';
+  riskTier: 'RIESGO_CONTROLADO' | 'RIESGO_BAJO' | 'RIESGO_MEDIO' | 'RIESGO_ALTO' | 'NOT_VALIDATED' | 'NO_BET' | 'INSUFFICIENT_DATA';
   aiRationale: string;
   supportingStats: string[];
   
@@ -324,6 +326,7 @@ export interface MarketConfidence {
   riskScoreLabel: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME';
   recommendationLabel: 'EXCELLENT_VALUE' | 'GOOD_VALUE' | 'SMALL_EDGE' | 'NO_VALUE' | 'AVOID';
   recommendationText: string;
+  recommendedPick?: string;
   isPositiveEV: boolean;
   modelConfidence?: number;
   confidenceBreakdown?: ModelConfidenceBreakdown;
@@ -517,4 +520,488 @@ export interface SystemSettings {
   selectedLeagues: League[];
   dataProvider: 'SIMULATED_PRO' | 'FOOTBALL_DATA_API';
 }
+
+export type BettingMarketType = 
+  | 'RESULT_1X2' 
+  | 'GOALS_OVER_UNDER' 
+  | 'BTTS' 
+  | 'DOUBLE_CHANCE' 
+  | 'DRAW_NO_BET' 
+  | 'HANDICAP' 
+  | 'CORNERS' 
+  | 'CARDS';
+
+export interface ScannerSettings {
+  enabledCompetitions: League[];
+  enabledBettingMarkets: BettingMarketType[];
+  minConfidence: number;
+  minDQI: number;
+  minEV: number; // e.g. 2.5 for +2.5% EV
+  minOdds: number;
+  maxOdds: number;
+  riskMode: 'CONSERVADOR' | 'BALANCEADO' | 'AGRESIVO';
+  onlyRealApi: boolean;
+  maxDisplayedOps?: number; // Maximum displayed opportunities (Default: 10)
+  eliteMode?: boolean; // Optional Elite Mode filter (Conf >= 85%, DQI >= 80, EV >= 5%, Kelly > 0, REAL_API)
+  minCompositeScore?: number; // Minimum composite score threshold (0-100) to prune weak ops
+}
+
+// ==========================================
+// Phase 6: Historical Backtesting & Calibration Types
+// ==========================================
+
+export interface ActualMatchResult {
+  homeScore: number;
+  awayScore: number;
+  totalGoals: number;
+  totalCorners: number;
+  totalCards: number;
+  btts: boolean;
+}
+
+export interface HistoricalMatchRecord {
+  id: string;
+  league: League;
+  date: string;
+  homeTeam: string;
+  awayTeam: string;
+  fixture: MatchFixture; // Pre-kickoff state
+  actualResult: ActualMatchResult;
+}
+
+export interface BacktestPredictionResult {
+  fixtureId: string;
+  league: League;
+  date: string;
+  homeTeam: string;
+  awayTeam: string;
+  recommendedMarket: string;
+  category: MarketCategory;
+  modelProbability: number;
+  bookmakerOdds: number;
+  fairOdds: number;
+  expectedValue: number;
+  confidence: number;
+  dqi: number;
+  eliteScore: number;
+  kellyStake: string;
+  finalDecision: 'APPROVED' | 'REJECTED';
+  rejectionReason?: string;
+  actualResultScore: string;
+  predictionCorrect: boolean;
+  profitUnits: number;
+  roi: number;
+}
+
+export interface MarketBacktestStats {
+  category: MarketCategory;
+  categoryLabel: string;
+  totalEvaluated: number;
+  totalApproved: number;
+  wins: number;
+  losses: number;
+  hitRate: number;
+  profitUnits: number;
+  roi: number;
+  avgEV: number;
+  avgConfidence: number;
+  avgDQI: number;
+  avgEliteScore: number;
+  recalibrationRequired: boolean;
+}
+
+export interface LeagueBacktestStats {
+  league: League;
+  totalEvaluated: number;
+  totalApproved: number;
+  wins: number;
+  losses: number;
+  hitRate: number;
+  profitUnits: number;
+  roi: number;
+  yieldPercentage: number;
+}
+
+export interface CalibrationBucket {
+  rangeLabel: string;
+  predictedProbAvg: number;
+  actualHitRate: number;
+  count: number;
+  bias: number;
+}
+
+export interface CalibrationReport {
+  timestamp: string;
+  matchesReplayed: number;
+  totalEvaluatedMarkets: number;
+  approvedBetsCount: number;
+  winningBetsCount: number;
+  losingBetsCount: number;
+  overallHitRate: number;
+  overallROI: number;
+  overallYield: number;
+  totalProfitUnits: number;
+  bestMarketsByROI: MarketBacktestStats[];
+  worstMarketsByROI: MarketBacktestStats[];
+  strongestLeagues: LeagueBacktestStats[];
+  underperformingLeagues: LeagueBacktestStats[];
+  confidenceCalibration: CalibrationBucket[];
+  dqiCalibration: CalibrationBucket[];
+  eliteScoreCalibration: CalibrationBucket[];
+  evProfitableValidation: {
+    positiveEVBetsCount: number;
+    positiveEVROI: number;
+    evProfitable: boolean;
+    flaggedMarkets: string[];
+  };
+  recommendations: {
+    marketsToStrengthen: string[];
+    marketsToWeaken: string[];
+    leaguesRequiringRecalibration: string[];
+    probabilityBiasesDetected: string[];
+    confidenceBiasesDetected: string[];
+    falsePositiveRate: number;
+    falseNegativeRate: number;
+  };
+  allPredictions: BacktestPredictionResult[];
+}
+
+// PHASE 7: EXPLAINABLE INTELLIGENCE ENGINE TYPES
+export type UncertaintySeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+export type OpportunityRarityCategory = 'COMMON' | 'GOOD' | 'STRONG' | 'RARE' | 'ELITE';
+
+export interface PositiveFactorRanking {
+  factorName: string;
+  weight: number; // 1 - 10
+  contributionPercent: number; // e.g. 28.5
+  explanation: string;
+}
+
+export interface NegativeFactorRanking {
+  factorName: string;
+  severity: UncertaintySeverity;
+  impactScore: number; // 1 - 10
+  explanation: string;
+}
+
+export interface EvaluatedMarketComparisonItem {
+  marketId: string;
+  marketName: string;
+  category: MarketCategory;
+  confidenceScore: number;
+  expectedValue: number;
+  dqiScore: number;
+  eliteScore: number;
+  rank: number;
+  status: 'APPROVED' | 'REJECTED' | 'COLLAPSED';
+  rejectionReason?: string;
+}
+
+export interface PipelineStepStatus {
+  stepId: string;
+  stepName: string;
+  status: 'PASSED' | 'WARNING' | 'FAILED' | 'SKIPPED';
+  detail: string;
+  timestamp: string;
+}
+
+export interface DecisionTransparencyQA {
+  whyThisMarket: string;
+  whyNow: string;
+  whyNotAnotherMarket: string;
+  whatWouldInvalidate: string;
+  whatMissingDataCouldChange: string;
+}
+
+export interface OpportunityRarityAnalysis {
+  rarityCategory: OpportunityRarityCategory;
+  percentileRank: number; // e.g. 93.5 -> stronger than 93.5%
+  historicalRoiProfile: number; // e.g. 11.4 -> +11.4%
+  rarityLabel: string;
+  explanationText: string;
+}
+
+export interface ExplainableDecisionReport {
+  opportunityId: string;
+  matchId: string;
+  selectedMarketName: string;
+  category: MarketCategory;
+  executiveSummary: string;
+  selectionJustification: string;
+  competingRejectionSummary: string;
+  topMathematicalFactors: string[];
+  positiveFactors: PositiveFactorRanking[];
+  negativeFactors: NegativeFactorRanking[];
+  marketComparisonMatrix: EvaluatedMarketComparisonItem[];
+  rarityAnalysis: OpportunityRarityAnalysis;
+  reasoningPipeline: PipelineStepStatus[];
+  transparencyQA: DecisionTransparencyQA;
+}
+
+// PHASE 9: QUANTITATIVE NO BET INTELLIGENCE ENGINE TYPES
+
+export type MatchVolatilityCategory = 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME';
+export type DailySlateQuality = 'EXCELLENT' | 'NORMAL' | 'WEAK' | 'AVOID_TODAY';
+
+export interface MatchRiskPenalty {
+  factorCode: string;
+  factorName: string;
+  penaltyPoints: number;
+  severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  description: string;
+}
+
+export interface ContradictionAlert {
+  id: string;
+  marketA: string;
+  marketB: string;
+  description: string;
+  impactPenalty: number;
+}
+
+export interface MatchVolatilityDetails {
+  mviScore: number; // 0 to 100
+  category: MatchVolatilityCategory;
+  goalVariance: number;
+  cornerVariance: number;
+  cardVariance: number;
+  historicalVariance: number;
+  marketDisagreementScore: number;
+  probabilityDispersion: number;
+  explanation: string;
+}
+
+export interface OpportunityDensityAnalysis {
+  densityScore: number; // 0 to 100
+  marketAgreementCount: number;
+  totalMarketsEvaluated: number;
+  agreeingMarkets: string[];
+  disagreeingMarkets: string[];
+  densityClassification: 'HIGH_CONVERGENCE' | 'MODERATE_ALIGNMENT' | 'HIGH_DISPERSION';
+  impactMultiplier: number;
+}
+
+export interface NoBetMatchEvaluation {
+  matchId: string;
+  homeTeam: string;
+  awayTeam: string;
+  league: string;
+  noBetScore: number; // 0 to 100
+  isMatchApprovedForBetting: boolean;
+  capitalPreservationTriggered: boolean;
+  volatilityDetails: MatchVolatilityDetails;
+  opportunityDensity: OpportunityDensityAnalysis;
+  riskPenalties: MatchRiskPenalty[];
+  contradictions: ContradictionAlert[];
+  topRejectionReasonsRanked: string[];
+  summaryExplanation: string;
+}
+
+export interface DailySlateQualityReport {
+  date: string;
+  totalMatchesEvaluated: number;
+  approvedMatchesCount: number;
+  noBetMatchesCount: number;
+  averageNoBetScore: number;
+  slateQuality: DailySlateQuality;
+  capitalPreservationRecommendation: string;
+  topApprovedOpportunities: string[];
+  rejectionBreakdownCount: Record<string, number>;
+}
+
+export interface NoBetBacktestComparison {
+  baselineMetrics: {
+    totalBets: number;
+    wins: number;
+    hitRate: number;
+    roi: number;
+    yield: number;
+    avgOdds: number;
+    maxDrawdown: number;
+    maxLosingStreak: number;
+  };
+  noBetFilterMetrics: {
+    totalBets: number;
+    wins: number;
+    hitRate: number;
+    roi: number;
+    yield: number;
+    avgOdds: number;
+    maxDrawdown: number;
+    maxLosingStreak: number;
+  };
+  comparisonSummary: {
+    betsAvoided: number;
+    hitRateIncrease: number;
+    roiIncrease: number;
+    drawdownReduction: number;
+    streakReduction: number;
+    conclusion: string;
+  };
+}
+
+
+export interface LearningSample {
+  id: string;
+  matchId: string;
+  homeTeam: string;
+  awayTeam: string;
+  league: string;
+  market: string;
+  eliteScore: number;
+  confidence: number;
+  dqi: number;
+  expectedValue: number;
+  kelly: number;
+  odds: number;
+  modelProbability: number;
+  bookmakerProbability: number;
+  finalResult: 'WIN' | 'LOSS' | 'PUSH';
+  predictionCorrect: boolean;
+  roi: number;
+  profitLoss: number;
+  date: string;
+  weekday: string;
+  seasonStage: 'EARLY' | 'MID' | 'LATE';
+}
+
+export interface LeagueCalibrationProfile {
+  league: string;
+  totalSamples: number;
+  wins: number;
+  losses: number;
+  hitRate: number;
+  expectedHitRate: number;
+  roi: number;
+  confidenceMultiplier: number;
+  evMultiplier: number;
+  dqiSensitivityWeight: number;
+  lastRecalibratedAt: string;
+  calibrationStatus: 'CALIBRATED' | 'DRIFT_DETECTED' | 'INSUFFICIENT_DATA';
+}
+
+export interface MarketCalibrationProfile {
+  market: string;
+  totalSamples: number;
+  wins: number;
+  losses: number;
+  hitRate: number;
+  expectedHitRate: number;
+  roi: number;
+  confidenceMultiplier: number;
+  evMultiplier: number;
+  calibrationStatus: 'OPTIMAL' | 'OVERESTIMATED' | 'UNDERESTIMATED';
+  lastRecalibratedAt: string;
+}
+
+export interface CalibrationBucketStat {
+  bucketName: string;
+  minProb: number;
+  maxProb: number;
+  totalSamples: number;
+  avgPredictedProbability: number;
+  observedHitRate: number;
+  bias: number;
+  calibrationMultiplier: number;
+}
+
+export interface DriftDetectionResult {
+  isDriftDetected: boolean;
+  driftSeverity: 'NONE' | 'MODERATE' | 'HIGH' | 'CRITICAL';
+  recentHitRate: number;
+  historicalBaselineHitRate: number;
+  recentRoi: number;
+  historicalRoi: number;
+  performanceDelta: number;
+  affectedLeagues: string[];
+  affectedMarkets: string[];
+  appliedDampeningFactor: number;
+  explanation: string;
+}
+
+export interface ExplainableAdjustmentLog {
+  id: string;
+  timestamp: string;
+  targetType: 'LEAGUE' | 'MARKET' | 'CONFIDENCE_BUCKET' | 'DRIFT_SAFETY';
+  targetName: string;
+  previousMultiplier: number;
+  newMultiplier: number;
+  deltaPercent: number;
+  historicalHitRate: number;
+  expectedHitRate: number;
+  sampleSize: number;
+  reason: string;
+}
+
+export interface DimensionBreakdownItem {
+  dimensionName: string;
+  category: string;
+  sampleCount: number;
+  wins: number;
+  losses: number;
+  hitRate: number;
+  expectedHitRate: number;
+  bias: number;
+  avgRoi: number;
+}
+
+export interface AdaptiveModelCalibrationReport {
+  timestamp: string;
+  totalLearningSamples: number;
+  overallHitRate: number;
+  overallRoi: number;
+  overallCalibrationError: number;
+  leagueProfiles: LeagueCalibrationProfile[];
+  marketProfiles: MarketCalibrationProfile[];
+  confidenceBuckets: CalibrationBucketStat[];
+  driftResult: DriftDetectionResult;
+  adjustmentLogs: ExplainableAdjustmentLog[];
+  dimensionBreakdown: DimensionBreakdownItem[];
+  safetyLimitsEnforced: boolean;
+  maxCycleAdjustmentAllowed: number;
+}
+
+// ==========================================
+// Phase 10: Fixture Ingestion Audit & Pipeline Trace Types
+// ==========================================
+
+export interface DiscardedMatchInfo {
+  matchName: string;
+  league: string;
+  stage: 'COMPETITION_FILTER' | 'STATUS_FILTER' | 'DATE_FILTER' | 'DUPLICATE_FILTER' | 'SCANNER_FILTER';
+  reason: string;
+}
+
+export interface PipelineTraceStep {
+  providerId: string;
+  providerName: string;
+  requestUrl?: string;
+  httpStatus: number | null;
+  rawReceivedCount: number;
+  parsedCount: number;
+  competitionFilterPassed: number;
+  competitionFilterRejected: number;
+  statusFilterPassed: number;
+  statusFilterRejected: number;
+  dateFilterPassed: number;
+  dateFilterRejected: number;
+  finalAcceptedCount: number;
+  discardedMatches: DiscardedMatchInfo[];
+}
+
+export interface IngestionAuditReport {
+  timestamp: string;
+  totalFixturesFetched: number;
+  totalFixturesAccepted: number;
+  totalFixturesRejected: number;
+  activeProviderChain: string[];
+  pipelineSteps: PipelineTraceStep[];
+  cacheStatus: {
+    cachedMatchesCount: number;
+    cacheAgeMinutes: number;
+    isCacheValid: boolean;
+  };
+  capitalPreservationActive: boolean;
+}
+
 
